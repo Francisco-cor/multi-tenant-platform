@@ -1,0 +1,50 @@
+# Local-only Alertmanager.
+#
+# Alerts are routed to the `local` receiver, which intentionally has no
+# integration: nothing leaves the host and no webhook/credential is required.
+# Deployed environments must replace the receiver/route (PagerDuty, Slack, ...)
+# with configuration and credentials kept outside this repository.
+#
+# Validate with:
+#   docker run --rm -v "$PWD/infra/alertmanager:/cfg:ro" \
+#     prom/alertmanager@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba \
+#     amtool check-config /cfg/alertmanager.yml
+
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: local
+  group_by: ['alertname', 'job', 'owner']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: local
+      group_wait: 10s
+      repeat_interval: 1h
+    - matchers:
+        - severity="info"
+      receiver: local
+      repeat_interval: 12h
+
+receivers:
+  # No-op receiver: notifications are dropped, alerts remain visible in the
+  # Alertmanager and Prometheus UIs at /alerts.
+  - name: local
+
+inhibit_rules:
+  # A dead scrape target explains the alerts derived from its metrics.
+  - source_matchers:
+      - alertname=~"ApiDown|WorkerDown|PostgresExporterDown|OtelCollectorDown|PrometheusDown|AlertmanagerDown"
+    target_matchers:
+      - severity=~"warning|critical"
+    equal: ['job']
+
+  # Missing/stale business gauges make the lag/DLQ/payment rules untrustworthy.
+  - source_matchers:
+      - alertname=~"OutboxLagMetricMissing|DlqMetricMissing|PaymentUnknownMetricMissing|BusinessMetricStale"
+    target_matchers:
+      - alertname=~"OutboxLag|OutboxPendingHigh|DLQNonEmpty|PaymentUnknown"

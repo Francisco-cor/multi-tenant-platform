@@ -7,6 +7,15 @@ name: multi-tenant-platform
 # Images are pinned by digest; bump with:
 #   docker buildx imagetools inspect <image>
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+x-no-new-privileges: &no-new-privileges
+  - no-new-privileges:true
+
 services:
   postgres:
     image: postgres@sha256:f377d590e5474681d4d7838635031a2b50647923b7abfa803ce9b5ff35d5c663
@@ -25,6 +34,8 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    logging: *default-logging
+    security_opt: *no-new-privileges
     deploy:
       resources:
         limits: { cpus: '2.0', memory: 1G }
@@ -42,6 +53,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *default-logging
+    security_opt: *no-new-privileges
+    cap_drop: ['ALL']
     deploy:
       resources:
         limits: { cpus: '0.25', memory: 128M }
@@ -68,6 +82,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    logging: *default-logging
+    security_opt: *no-new-privileges
     deploy:
       resources:
         limits: { cpus: '0.5', memory: 256M }
@@ -86,6 +102,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *default-logging
+    security_opt: *no-new-privileges
+    cap_drop: ['ALL']
     deploy:
       resources:
         limits: { cpus: '0.25', memory: 128M }
@@ -106,6 +125,9 @@ services:
       timeout: 3s
       retries: 10
       start_period: 10s
+    logging: *default-logging
+    security_opt: *no-new-privileges
+    cap_drop: ['ALL']
     deploy:
       resources:
         limits: { cpus: '1.0', memory: 512M }
@@ -129,6 +151,9 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    logging: *default-logging
+    security_opt: *no-new-privileges
+    cap_drop: ['ALL']
     deploy:
       resources:
         limits: { cpus: '0.5', memory: 512M }
@@ -151,6 +176,33 @@ services:
       interval: 15s
       timeout: 5s
       retries: 3
+    logging: *default-logging
+    security_opt: *no-new-privileges
+    cap_drop: ['ALL']
+    deploy:
+      resources:
+        limits: { cpus: '0.25', memory: 128M }
+
+  alertmanager:
+    image: prom/alertmanager@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--storage.path=/alertmanager'
+    volumes:
+      - ./infra/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - '127.0.0.1:9093:9093'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:9093/-/healthy']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    logging: *default-logging
+    security_opt: *no-new-privileges
+    cap_drop: ['ALL']
     deploy:
       resources:
         limits: { cpus: '0.25', memory: 128M }
@@ -166,12 +218,17 @@ services:
     volumes:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      # Bearer token for the api/worker /metrics endpoints. Copy
+      # metrics-token.example to a gitignored file and set METRICS_TOKEN_FILE.
+      - ${METRICS_TOKEN_FILE:-./infra/prometheus/metrics-token.example}:/etc/prometheus/metrics-token:ro
       - prometheus-data:/prometheus
     ports:
       - '127.0.0.1:9090:9090'
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     depends_on:
+      alertmanager:
+        condition: service_healthy
       otel-collector:
         condition: service_started
       postgres-exporter:
@@ -186,6 +243,9 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+    logging: *default-logging
+    security_opt: *no-new-privileges
+    cap_drop: ['ALL']
     deploy:
       resources:
         limits: { cpus: '0.5', memory: 512M }
@@ -212,6 +272,8 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+    logging: *default-logging
+    security_opt: *no-new-privileges
     deploy:
       resources:
         limits: { cpus: '0.5', memory: 512M }
@@ -221,3 +283,4 @@ volumes:
   redis-data:
   prometheus-data:
   grafana-data:
+  alertmanager-data:

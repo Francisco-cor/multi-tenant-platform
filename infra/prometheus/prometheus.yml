@@ -18,6 +18,25 @@ scrape_configs:
     scrape_interval: 10s
     scrape_timeout: 5s
     honor_labels: true
+    # /metrics requires `Authorization: Bearer $METRICS_TOKEN`. The token file
+    # is bind-mounted from METRICS_TOKEN_FILE (defaults to the tracked example;
+    # see .env.example). Without it the scrape gets 401 and every API-derived
+    # alert goes blind.
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/metrics-token
+
+  # Worker health server. WORKER_METRICS_TOKEN must match the same token file so
+  # one credential can scrape both host endpoints.
+  - job_name: worker
+    static_configs:
+      - targets: ['host.docker.internal:4010']
+    metrics_path: /metrics
+    scrape_interval: 15s
+    scrape_timeout: 5s
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/metrics-token
 
   - job_name: otel-collector
     static_configs:
@@ -44,8 +63,13 @@ scrape_configs:
     static_configs:
       - targets: ['localhost:9090']
 
+  - job_name: alertmanager
+    static_configs:
+      - targets: ['alertmanager:9093']
+    metrics_path: /metrics
+    scrape_interval: 15s
+
 alerting:
   alertmanagers:
     - static_configs:
-        - targets: []
-      # In local, no alertmanager; in prod set alertmanager:9093
+        - targets: ['alertmanager:9093']
