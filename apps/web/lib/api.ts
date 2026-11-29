@@ -235,6 +235,22 @@ export async function inviteMember(
   return body.invitation;
 }
 
+/**
+ * Consumes an invitation for the signed-in user. The API resolves the target
+ * organization from the tenant host, so the invitation link must stay on the
+ * organization subdomain.
+ */
+export async function acceptInvitation(
+  token: string,
+  tenantHost: string,
+  invitationToken: string,
+): Promise<{ membership: Member | null }> {
+  return apiRequest<{ membership: Member | null }>(
+    `/v1/members/invitations/${encodeURIComponent(invitationToken)}/accept`,
+    { method: 'POST', token, tenantHost, body: {} },
+  );
+}
+
 export async function removeMember(
   token: string,
   tenantHost: string,

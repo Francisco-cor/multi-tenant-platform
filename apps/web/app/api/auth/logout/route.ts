@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ApiError, logoutSession } from '@/lib/api';
 import { isSameOriginRequest, tenantUrl } from '@/lib/request';
+import { safeNextPath } from '@/lib/redirect';
 import { clearSessionCookie, readSessionToken } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -18,7 +19,10 @@ export async function POST(request: Request): Promise<NextResponse> {
       if (!(error instanceof ApiError)) throw error;
     }
   }
-  const response = NextResponse.redirect(await tenantUrl('/login'), 303);
+  const next = safeNextPath(new URL(request.url).searchParams.get('next'));
+  const loginUrl = await tenantUrl('/login');
+  if (next) loginUrl.searchParams.set('next', next);
+  const response = NextResponse.redirect(loginUrl, 303);
   clearSessionCookie(response);
   return response;
 }

@@ -3,9 +3,23 @@ import { apiBaseUrl } from '@/lib/config';
 import { extractSessionToken } from '@/lib/api';
 import { apiTransport } from '@/lib/api-transport';
 import { tenantUrl } from '@/lib/request';
-import { applySessionCookie, clearOidcStateCookie, readOidcState } from '@/lib/session';
+import { safeNextPath } from '@/lib/redirect';
+import {
+  applySessionCookie,
+  clearOidcStateCookie,
+  clearReturnToCookie,
+  readOidcState,
+  readReturnTo,
+} from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
+
+async function loginFailure(code: string): Promise<NextResponse> {
+  const response = NextResponse.redirect(await tenantUrl(`/login?error=${code}`), 303);
+  clearOidcStateCookie(response);
+  clearReturnToCookie(response);
+  return response;
+}
 
 /**
  * OIDC callback on the web origin. It forwards code+state to the API exchange
@@ -19,9 +33,7 @@ export async function GET(request: Request): Promise<NextResponse> {
   const host = request.headers.get('x-tenant-host');
   const stateCookie = await readOidcState();
 
-  if (!code || !state || !stateCookie || !host) {
-    return NextResponse.redirect(await tenantUrl('/login?error=oidc_failed'), 303);
-  }
+  if (!code || !state || !stateCookie || !host) return loginFailure('oidc_failed');
 
   const upstreamUrl = new URL(`${apiBaseUrl}/v1/auth/callback`);
   upstreamUrl.searchParams.set('code', code);
@@ -38,16 +50,16 @@ export async function GET(request: Request): Promise<NextResponse> {
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
-    return NextResponse.redirect(await tenantUrl('/login?error=oidc_unavailable'), 303);
+    return loginFailure('oidc_unavailable');
   }
 
   const token = extractSessionToken(upstream);
-  if (!upstream.ok && !token) {
-    return NextResponse.redirect(await tenantUrl('/login?error=oidc_failed'), 303);
-  }
+  if (!upstream.ok && !token) return loginFailure('oidc_failed');
 
-  const response = NextResponse.redirect(await tenantUrl('/'), 303);
+  const next = safeNextPath(await readReturnTo());
+  const response = NextResponse.redirect(await tenantUrl(next ?? '/'), 303);
   if (token) applySessionCookie(response, token);
   clearOidcStateCookie(response);
+  clearReturnToCookie(response);
   return response;
 }

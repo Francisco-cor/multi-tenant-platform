@@ -38,6 +38,7 @@ import {
   type UserRecord,
 } from './identity-store.js';
 import { createHealthProbe, getLiveness, type HealthProbe } from './health.js';
+import { buildInvitationUrl } from './invitation-link.js';
 import {
   InMemoryInventoryStore,
   PersistentInventoryStore,
@@ -386,6 +387,11 @@ interface TenantContext extends SessionAuth {
   authType: 'session' | 'api_key';
   requestId: string;
   tenantId: string;
+  /**
+   * Authenticated principal, also written to `app.user_id` so RLS policies
+   * (users, sessions, audit actor binding) can see who is acting.
+   */
+  userId: string;
   organization: OrganizationRecord;
   membership: MembershipRecord;
   roles: readonly Role[];
@@ -1281,6 +1287,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
         authType: 'api_key',
         requestId: request.id,
         tenantId: organization.id,
+        userId: principal.id,
         organization,
         membership,
         roles: [membership.role],
@@ -1335,6 +1342,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       authType: 'session',
       requestId: request.id,
       tenantId: organization.id,
+      userId: auth.user.id,
       organization,
       membership,
       roles: [membership.role],
@@ -1960,7 +1968,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
           appName,
           organizationName: context.organization.name,
           role: created.invitation.role,
-          inviteUrl: `${webPublicUrl.replace(/\/+$/, '')}/invitations/${encodeURIComponent(created.rawToken)}`,
+          inviteUrl: buildInvitationUrl(webPublicUrl, context.organization.slug, created.rawToken),
           expiresAt: created.invitation.expiresAt,
         });
         await emailAdapter.send({
@@ -2017,14 +2025,18 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
           context: { tenantId: organization.id, requestId: request.id, userId: auth.user.id },
         });
       } catch (error) {
-        if (
-          error instanceof Error &&
-          ['invitation_invalid', 'invitation_email_mismatch'].includes(error.message)
-        ) {
+        if (error instanceof Error && error.message === 'invitation_invalid') {
           throw new RequestProblem(
             400,
-            'BAD_REQUEST',
-            'Invitation is invalid or does not belong to this user',
+            'INVITATION_INVALID',
+            'Invitation is invalid, already used or expired',
+          );
+        }
+        if (error instanceof Error && error.message === 'invitation_email_mismatch') {
+          throw new RequestProblem(
+            400,
+            'INVITATION_EMAIL_MISMATCH',
+            'Invitation belongs to a different email address',
           );
         }
         throw error;

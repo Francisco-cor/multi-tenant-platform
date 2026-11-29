@@ -63,7 +63,7 @@ describe('invitation email delivery', () => {
     expect(sent.subject).toContain('Platform Test');
     expect(sent.text).toContain('Acme Industries');
     expect(sent.text).toContain('operator');
-    expect(sent.text).toContain(`http://app.localhost:4321/invitations/${body.token}`);
+    expect(sent.text).toContain(`http://acme.app.localhost:4321/invitations/${body.token}`);
 
     await app.close();
   });

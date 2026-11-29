@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   OIDC_STATE_MAX_AGE_SECONDS,
+  RETURN_TO_MAX_AGE_SECONDS,
   SESSION_MAX_AGE_SECONDS,
   buildCookieOptions,
   buildOidcStateCookieOptions,
+  buildReturnToCookieOptions,
   buildSessionCookieOptions,
 } from './session-cookie';
 
@@ -40,5 +42,17 @@ describe('BFF cookie policy', () => {
     expect(state.maxAge).toBe(OIDC_STATE_MAX_AGE_SECONDS);
     expect(state.maxAge).toBeLessThan(SESSION_MAX_AGE_SECONDS);
     expect(state.httpOnly).toBe(true);
+  });
+
+  it('keeps the post-login return path short-lived and HttpOnly', () => {
+    const returnTo = buildReturnToCookieOptions({ production: true });
+    expect(returnTo).toMatchObject({
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: true,
+      path: '/',
+      maxAge: RETURN_TO_MAX_AGE_SECONDS,
+    });
+    expect(returnTo.maxAge).toBeLessThan(SESSION_MAX_AGE_SECONDS);
   });
 });

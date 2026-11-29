@@ -5,6 +5,7 @@
 
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 8;
 export const OIDC_STATE_MAX_AGE_SECONDS = 60 * 10;
+export const RETURN_TO_MAX_AGE_SECONDS = 60 * 10;
 
 export interface SessionCookieOptions {
   httpOnly: true;
@@ -42,4 +43,8 @@ export function buildSessionCookieOptions(input: CookiePolicyInput): SessionCook
 
 export function buildOidcStateCookieOptions(input: CookiePolicyInput): SessionCookieOptions {
   return buildCookieOptions(input, OIDC_STATE_MAX_AGE_SECONDS);
+}
+
+export function buildReturnToCookieOptions(input: CookiePolicyInput): SessionCookieOptions {
+  return buildCookieOptions(input, RETURN_TO_MAX_AGE_SECONDS);
 }

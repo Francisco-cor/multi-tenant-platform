@@ -108,8 +108,14 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
 
   // Fast edge gate: no session cookie means no protected page render. Token
   // validation and tenant membership remain server-side in the app layout.
+  // Invitation links are public: the page itself explains how to sign in and
+  // keeps the token in the return path.
+  const isInvitationPage = pathname === '/invitations' || pathname.startsWith('/invitations/');
   const isProtectedPage =
-    !pathname.startsWith('/api/') && pathname !== '/login' && pathname !== '/status/404';
+    !pathname.startsWith('/api/') &&
+    pathname !== '/login' &&
+    pathname !== '/status/404' &&
+    !isInvitationPage;
   if (isProtectedPage && !request.cookies.has(sessionCookieName)) {
     const host = normalizeHostWithPort(rawHost) ?? tenantBaseDomain;
     const forwardedProto = trustProxy ? request.headers.get('x-forwarded-proto') : null;
@@ -118,7 +124,9 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
       (host.startsWith('localhost') || host.startsWith('127.0.0.1') || host.includes('.localhost')
         ? 'http'
         : 'https');
-    const redirect = NextResponse.redirect(new URL('/login', `${protocol}://${host}`), 307);
+    const loginUrl = new URL('/login', `${protocol}://${host}`);
+    loginUrl.searchParams.set('next', `${pathname}${request.nextUrl.search}`);
+    const redirect = NextResponse.redirect(loginUrl, 307);
     redirect.headers.set('cache-control', 'private, no-store');
     return redirect;
   }
@@ -128,6 +136,7 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   requestHeaders.delete(TENANT_HEADER);
   requestHeaders.delete(TENANT_HOST_HEADER);
   requestHeaders.delete(TENANT_BASE_HEADER);
+  requestHeaders.delete('x-pathname');
   requestHeaders.set(TENANT_HEADER, resolved.tenant.slug);
   // An internal action-redirect fetch arrives on loopback; keep the tenant host
   // the original browser used so the BFF calls the API with the right tenant.
@@ -139,6 +148,11 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   requestHeaders.set(TENANT_BASE_HEADER, resolved.tenant.baseDomain);
   requestHeaders.set('x-nonce', nonce);
   requestHeaders.set('content-security-policy', csp);
+  // Server components use the current path for language switches and other
+  // same-origin return links; never trust the client-provided header. Keep the
+  // query string so filters and the invitation return path survive a language
+  // change.
+  requestHeaders.set('x-pathname', `${pathname}${request.nextUrl.search}`);
   // Prove to the BFF that these tenant headers came from this middleware, not
   // from a caller that reached the Next port directly.
   requestHeaders.delete('x-tenant-proof');
