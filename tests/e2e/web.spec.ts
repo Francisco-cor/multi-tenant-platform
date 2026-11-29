@@ -91,7 +91,10 @@ test.describe('web BFF + tenant shell', () => {
 
   test('unauthenticated page requests redirect to the tenant login', async ({ page }) => {
     await page.goto(`${ACME_WEB}/orders`);
-    await expect(page).toHaveURL(new RegExp(`/login$`));
+    await expect(page).toHaveURL(/\/login(\?|$)/u);
+    const loginUrl = new URL(page.url());
+    expect(loginUrl.pathname).toBe('/login');
+    expect(loginUrl.searchParams.get('next')).toBe('/orders');
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Entrar en Acme');
     await expect(page.getByRole('link', { name: /Continuar con SSO/u })).toBeVisible();
     // The dev form is only rendered when ALLOW_DEV_LOGIN=1.
@@ -129,7 +132,7 @@ test.describe('web BFF + tenant shell', () => {
 
     // The server rejects the old session too: the protected page bounces to login.
     await page.goto(`${ACME_WEB}/members`);
-    await expect(page).toHaveURL(new RegExp(`/login$`));
+    await expect(page).toHaveURL(/\/login(\?|$)/u);
   });
 
   test('a user from another tenant is denied by the server-side context', async ({

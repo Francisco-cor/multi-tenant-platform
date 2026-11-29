@@ -465,8 +465,9 @@ Los commits están agrupados por fase y rama; los merges conservan el contexto d
 | DB suites con PostgreSQL 16 (`RUN_DB_INTEGRATION=1`) | 54 tests, 0 fallos, incluidos RLS de users y catálogo       |
 | API `persistent-identity.integration`                | 6/6 con PostgreSQL real                                     |
 | API invitaciones (unit)                              | 9 tests entre enlace, email y aceptación                    |
+| `pnpm test:e2e` (Playwright, Chromium)               | 16/16, incluidos shell ES/EN y flujo de tenant              |
 
-No ejecutados: E2E Playwright, builds de imágenes Docker, OIDC/Stripe reales.
+No ejecutados: OIDC/Stripe reales y despliegue real. Los builds de imágenes Docker los cubre CI.
 
 ### 13.3 Pendiente inmediato
 

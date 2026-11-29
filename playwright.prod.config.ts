@@ -41,6 +41,8 @@ const webEnv: Record<string, string> = {
   ALLOW_DEV_LOGIN: '1',
   API_INTERNAL_URL: API_URL,
   TRUST_PROXY: '0',
+  // Existing E2E copy is Spanish; the app default is English for new deployments.
+  DEFAULT_LOCALE: 'es',
 };
 
 export default defineConfig({
@@ -54,6 +56,8 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'test-results/prod-report' }]],
   use: {
     baseURL: WEB_URL,
+    // Existing E2E copy is Spanish; header checks are locale-independent.
+    locale: 'es-MX',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
