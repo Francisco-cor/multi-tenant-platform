@@ -9,6 +9,7 @@ import {
   inviteMember,
   removeMember,
   reserveInventory,
+  updateTenantSettings,
 } from '@/lib/api';
 import { getPageContext } from '@/lib/context';
 import { orderIdempotencyKey } from '@/lib/idempotency';
@@ -160,4 +161,53 @@ export async function removeMemberAction(formData: FormData): Promise<never> {
   }
   revalidatePath('/members');
   redirect('/members?ok=removed');
+}
+
+export async function updateSettingsAction(formData: FormData): Promise<never> {
+  const context = await getPageContext();
+  if (!allow(context.context.permissions, 'organization:update')) {
+    redirect('/settings?error=forbidden');
+  }
+
+  const locale = String(formData.get('locale') ?? '')
+    .trim()
+    .toLowerCase();
+  const timezone = String(formData.get('timezone') ?? '').trim();
+  const displayNameRaw = String(formData.get('displayName') ?? '').trim();
+  const primaryColorRaw = String(formData.get('primaryColor') ?? '')
+    .trim()
+    .toLowerCase();
+  const logoUrlRaw = String(formData.get('logoUrl') ?? '').trim();
+
+  if (!/^[a-z]{2}(?:-[a-z]{2})?$/u.test(locale) || !timezone || timezone.length > 64) {
+    redirect('/settings?error=invalid');
+  }
+  if (displayNameRaw.length > 120) redirect('/settings?error=invalid');
+  if (primaryColorRaw && !/^#[0-9a-f]{6}$/u.test(primaryColorRaw)) {
+    redirect('/settings?error=invalid');
+  }
+  if (logoUrlRaw) {
+    try {
+      const logo = new URL(logoUrlRaw);
+      if (logo.protocol !== 'https:' && logo.protocol !== 'http:') {
+        redirect('/settings?error=invalid');
+      }
+    } catch {
+      redirect('/settings?error=invalid');
+    }
+  }
+
+  try {
+    await updateTenantSettings(context.token, context.host, {
+      locale,
+      timezone,
+      displayName: displayNameRaw || null,
+      primaryColor: primaryColorRaw || null,
+      logoUrl: logoUrlRaw || null,
+    });
+  } catch (error) {
+    fail('/settings', error);
+  }
+  revalidatePath('/settings');
+  redirect('/settings?ok=saved');
 }

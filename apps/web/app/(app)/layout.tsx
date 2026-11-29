@@ -16,6 +16,7 @@ const NAV: Array<{ href: string; labelKey: MessageKey; permission?: Permission }
   { href: '/inventory', labelKey: 'shell.nav.inventory', permission: 'inventory:read' },
   { href: '/files', labelKey: 'shell.nav.files', permission: 'files:read' },
   { href: '/members', labelKey: 'shell.nav.members', permission: 'members:read' },
+  { href: '/settings', labelKey: 'shell.nav.settings', permission: 'organization:update' },
 ];
 
 export default async function AppLayout({ children }: { children: ReactNode }): Promise<ReactNode> {

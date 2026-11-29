@@ -97,6 +97,16 @@ export interface Member {
   status: string;
 }
 
+export interface TenantSettings {
+  locale: string;
+  timezone: string;
+  displayName: string | null;
+  primaryColor: string | null;
+  logoUrl: string | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
 export interface PresignedUpload {
   file: FileRecord;
   upload: {

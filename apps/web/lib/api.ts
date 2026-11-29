@@ -10,6 +10,7 @@ import type {
   Order,
   PresignedUpload,
   TenantContext,
+  TenantSettings,
 } from './types';
 
 export class ApiError extends Error {
@@ -261,6 +262,37 @@ export async function removeMember(
     token,
     tenantHost,
   });
+}
+
+export async function getTenantSettings(
+  token: string,
+  tenantHost: string,
+): Promise<TenantSettings> {
+  const body = await apiRequest<{ settings: TenantSettings }>('/v1/settings', {
+    token,
+    tenantHost,
+  });
+  return body.settings;
+}
+
+export async function updateTenantSettings(
+  token: string,
+  tenantHost: string,
+  input: {
+    locale?: string;
+    timezone?: string;
+    displayName?: string | null;
+    primaryColor?: string | null;
+    logoUrl?: string | null;
+  },
+): Promise<TenantSettings> {
+  const body = await apiRequest<{ settings: TenantSettings }>('/v1/settings', {
+    method: 'PATCH',
+    token,
+    tenantHost,
+    body: input,
+  });
+  return body.settings;
 }
 
 export async function logoutSession(token: string, tenantHost: string): Promise<void> {
