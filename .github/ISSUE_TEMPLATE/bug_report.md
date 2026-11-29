@@ -16,3 +16,9 @@ labels: bug
 <!-- No incluyas tokens, secretos ni datos reales de clientes. -->
 
 ## Entorno
+
+- Versión o commit:
+- Sistema operativo:
+- Node y pnpm (`node -v`, `pnpm -v`):
+- Modo de despliegue (local, Docker Compose, otro):
+- Navegador o cliente HTTP, si aplica:
