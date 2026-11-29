@@ -61,3 +61,7 @@ CONTRIBUTING.md
 SECURITY.md
 IMPLEMENTATION_PLAN.md
 playwright.config.ts
+
+# Local implementation scratch/worktrees
+.worktrees
+.agent-audit
