@@ -80,7 +80,7 @@ curl -s http://localhost:4000/v1/audit?limit=5 -H 'host: acme.app.localhost' -H 
 
 ## 2. Alertas y owner
 
-Ver `infra/prometheus/alerts.yml` completo (16 alertas). Cada una tiene `severity`, `owner`, `threshold`, `runbook`:
+Ver `infra/prometheus/alerts.yml` completo (alertas de valores y de liveness). Cada una tiene `severity`, `owner`, `threshold`, `runbook`:
 
 - `ErrorRateHigh` (critical, platform-api, 5m, `rate(5xx)/rate(total)>0.01`) → `docs/runbooks/observability.md#error-rate` + `docs/threat-model.md`.
 - `P95High` (warning, platform-api, 5m, `p95>0.3s`) → `docs/runbooks/cache.md`.
@@ -88,6 +88,19 @@ Ver `infra/prometheus/alerts.yml` completo (16 alertas). Cada una tiene `severit
 - `DLQNonEmpty` (warning, platform-worker, 5m, `dlq_size>0`).
 - `PaymentUnknown` (critical, platform-payments, 10m, `payment_unknown>0`).
 - `RedisDown`, `DiskSpaceLow`, `CircuitOpen`, etc.
+- `ApiDown`, `WorkerDown`, `PostgresExporterDown`, `OtelCollectorDown`, `PrometheusDown`, `AlertmanagerDown`, `ScrapeTargetMissing`, `TargetScrapeStale`: fallos de scrape (no de valor).
+- `OutboxLagMetricMissing`, `DlqMetricMissing`, `PaymentUnknownMetricMissing`, `BusinessMetricStale`: el gauge desaparece o deja de refrescarse.
+- `AlertmanagerNotificationsFailing`: entrega de alertas rechazada por el receiver.
+
+### Alertmanager y token de scrape
+
+- Alertmanager local en `http://localhost:9093` (`infra/alertmanager/alertmanager.yml`). La ruta apunta al receiver `local`, que no tiene integración: las alertas se ven en la UI y no salen del host. Sustituir receiver/ruta en entornos desplegados. Las reglas de inhibición silencian las alertas derivadas de un target caído (`equal: ['job']`).
+- Prometheus scrapea `api`, `worker`, `postgres`, `otel-collector`, `alertmanager` y `prometheus`; `TargetScrapeStale` avisa si el sample de `up` deja de refrescarse y `ScrapeTargetMissing` si un job desaparece del TSDB.
+- `/metrics` exige `Authorization: Bearer`:
+  - API: `METRICS_TOKEN`.
+  - Worker: `WORKER_METRICS_TOKEN`.
+  - Prometheus: `METRICS_TOKEN_FILE`, montado read-only en `/etc/prometheus/metrics-token` (por defecto `infra/prometheus/metrics-token.example`; copiarlo a `infra/prometheus/metrics-token`, que está en `.gitignore`).
+  - Los tres valores deben coincidir; si no, el scrape responde 401 y se dispara `ApiDown`/`WorkerDown`.
 
 ## 3. Health checks (liveness/readiness/startup)
 
