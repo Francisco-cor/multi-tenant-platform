@@ -3,8 +3,8 @@
  *
  * `closeAll()` waits for in-flight jobs and can hang (hung HTTP / S3 / Redis
  * retries). The pod must still terminate within its grace period, so the close
- * is raced against the deadline and a forced close is attempted on timeout
- * (P1-6).
+ * is raced against the deadline and a forced close is awaited on timeout
+ * (P1-6, F5).
  */
 export interface ShutdownOptions {
   reason: string;
@@ -16,58 +16,49 @@ export interface ShutdownOptions {
   force?: () => Promise<void>;
   exit: (code: number) => void;
   now?: () => number;
-  /** Injected for tests; resolves after `ms`. */
-  sleep?: (ms: number) => Promise<void>;
-  forceGraceMs?: number;
 }
 
 export type ShutdownOutcome = 'completed' | 'failed' | 'timed_out';
 
 export const SHUTDOWN_DEADLINE_MS = 30_000;
-export const FORCE_CLOSE_GRACE_MS = 2_000;
 
 export async function runShutdown(options: ShutdownOptions): Promise<ShutdownOutcome> {
   const now = options.now ?? Date.now;
-  const sleep =
-    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const deadlineMs = options.deadlineMs ?? SHUTDOWN_DEADLINE_MS;
   const exitCode = options.exitCode ?? 0;
   const deadline = now() + deadlineMs;
 
+  // Intentionally referenced (not unref'd): while `close()` awaits only
+  // unref'd handles, an unref'd deadline timer would let node exit 0 before
+  // the deadline fires, skipping both force() and the exit-code logic.
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<'timeout'>((resolve) => {
     timer = setTimeout(() => resolve('timeout'), Math.max(0, deadline - now()));
-    timer.unref?.();
   });
 
-  let outcome: ShutdownOutcome;
-  try {
-    outcome = await Promise.race([
-      Promise.resolve()
-        .then(() => options.close())
-        .then((): ShutdownOutcome => 'completed')
-        .catch((): ShutdownOutcome => 'failed'),
-      timeout.then((): ShutdownOutcome => 'timed_out'),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  const outcome = await Promise.race([
+    Promise.resolve()
+      .then(() => options.close())
+      .then((): ShutdownOutcome => 'completed')
+      .catch((): ShutdownOutcome => 'failed'),
+    timeout.then((): ShutdownOutcome => 'timed_out'),
+  ]);
 
-  if (outcome === 'timed_out') {
-    const forceClose = options.force;
-    if (forceClose) {
-      const grace = options.forceGraceMs ?? FORCE_CLOSE_GRACE_MS;
-      await Promise.race([
-        Promise.resolve()
-          .then(() => forceClose())
-          .catch(() => undefined),
-        sleep(grace),
-      ]);
+  // A failed drain abandons in-flight jobs: never let the orchestrator read it
+  // as a clean terminate.
+  let finalExitCode = outcome === 'completed' ? exitCode : exitCode === 0 ? 1 : exitCode;
+  if (outcome === 'timed_out' && options.force) {
+    try {
+      // Await to completion: closeResources(force) is idempotent and bounded by
+      // the caller. Exiting mid-force leaves queues and leases half-closed.
+      await options.force();
+    } catch {
+      finalExitCode = exitCode === 0 ? 1 : exitCode;
     }
-    options.exit(exitCode === 0 ? 1 : exitCode);
-    return 'timed_out';
   }
 
-  options.exit(exitCode);
+  // Keep the deadline timer referenced until shutdown (including force) ends.
+  if (timer) clearTimeout(timer);
+  options.exit(finalExitCode);
   return outcome;
 }

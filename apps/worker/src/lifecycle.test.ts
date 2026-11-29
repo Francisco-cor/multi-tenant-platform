@@ -5,8 +5,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('worker shutdown deadline (P1-6)', () => {
-  it('force-closes and exits when close never resolves', async () => {
+describe('worker shutdown deadline (P1-6, F5)', () => {
+  it('force-closes and exits non-zero when close never resolves', async () => {
     vi.useFakeTimers();
     const exits: number[] = [];
     let forced = false;
@@ -14,14 +14,12 @@ describe('worker shutdown deadline (P1-6)', () => {
     const running = runShutdown({
       reason: 'SIGTERM',
       deadlineMs: 30_000,
-      forceGraceMs: 100,
       close: () => new Promise<void>(() => undefined),
       force: async () => {
         forced = true;
       },
       exit: (code) => exits.push(code),
       now: () => 0,
-      sleep: async () => undefined,
     });
 
     await vi.advanceTimersByTimeAsync(30_001);
@@ -43,12 +41,11 @@ describe('worker shutdown deadline (P1-6)', () => {
     expect(exits).toEqual([0]);
   });
 
-  it('does not wait for the deadline when close fails', async () => {
+  it('exits non-zero when a drain with the default exit code fails', async () => {
     vi.useFakeTimers();
     const exits: number[] = [];
     const outcome = await runShutdown({
-      reason: 'bootstrap_failed',
-      exitCode: 1,
+      reason: 'SIGTERM',
       deadlineMs: 30_000,
       close: async () => {
         throw new Error('db_close_failed');
@@ -60,7 +57,7 @@ describe('worker shutdown deadline (P1-6)', () => {
     expect(exits).toEqual([1]);
   });
 
-  it('treats a synchronously throwing close as a failure instead of hanging', async () => {
+  it('treats a synchronously throwing close as a failure and exits non-zero', async () => {
     const exits: number[] = [];
     const outcome = await runShutdown({
       reason: 'SIGTERM',
@@ -71,24 +68,48 @@ describe('worker shutdown deadline (P1-6)', () => {
       exit: (code) => exits.push(code),
     });
     expect(outcome).toBe('failed');
-    expect(exits).toEqual([0]);
+    expect(exits).toEqual([1]);
   });
 
-  it('bounds a forced close that also hangs and still exits', async () => {
+  it('awaits a forced close to completion before exiting', async () => {
     vi.useFakeTimers();
     const exits: number[] = [];
+    let finishForce!: () => void;
+    const forceFinished = new Promise<void>((resolve) => {
+      finishForce = resolve;
+    });
+
     const running = runShutdown({
       reason: 'SIGTERM',
       deadlineMs: 1_000,
-      forceGraceMs: 500,
       close: () => new Promise<void>(() => undefined),
-      force: () => new Promise<void>(() => undefined),
+      force: () => forceFinished,
       exit: (code) => exits.push(code),
       now: () => 0,
     });
 
     await vi.advanceTimersByTimeAsync(1_001);
-    await vi.advanceTimersByTimeAsync(501);
+    expect(exits).toEqual([]);
+    finishForce();
+    await expect(running).resolves.toBe('timed_out');
+    expect(exits).toEqual([1]);
+  });
+
+  it('exits non-zero when the forced close rejects', async () => {
+    vi.useFakeTimers();
+    const exits: number[] = [];
+    const running = runShutdown({
+      reason: 'SIGTERM',
+      deadlineMs: 1_000,
+      close: () => new Promise<void>(() => undefined),
+      force: async () => {
+        throw new Error('force_failed');
+      },
+      exit: (code) => exits.push(code),
+      now: () => 0,
+    });
+
+    await vi.advanceTimersByTimeAsync(1_001);
     await expect(running).resolves.toBe('timed_out');
     expect(exits).toEqual([1]);
   });
