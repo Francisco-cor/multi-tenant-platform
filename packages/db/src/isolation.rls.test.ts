@@ -126,6 +126,9 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
       await admin`delete from platform_audit_log where actor_user_id in (${userA}, ${userB})`.catch(
         () => undefined,
       );
+      await admin`delete from tenant_settings where tenant_id in (${tenantA}, ${tenantB})`.catch(
+        () => undefined,
+      );
       await admin`delete from sessions where user_id in (${userA}, ${userB}, ${userC})`.catch(
         () => undefined,
       );
@@ -204,6 +207,41 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
       );
       expect(rows).toHaveLength(3);
     });
+  });
+
+  it('isolates tenant settings by tenant_id', async () => {
+    await withTenantTransaction(
+      appDb,
+      { tenantId: tenantA, requestId: 'settings-a', userId: userA },
+      async (tx) => {
+        await tx.execute(sql`
+          insert into tenant_settings (tenant_id, locale, timezone, display_name, updated_by)
+          values (${tenantA}::uuid, 'es', 'Europe/Madrid', 'A settings', ${userA}::uuid)
+        `);
+        const rows = await tx.execute<{ locale: string; display_name: string }>(
+          sql`select locale, display_name from tenant_settings`,
+        );
+        expect(rows).toEqual([{ locale: 'es', display_name: 'A settings' }]);
+      },
+    );
+
+    await withTenantTransaction(
+      appDb,
+      { tenantId: tenantB, requestId: 'settings-b', userId: userB },
+      async (tx) => {
+        const rows = await tx.execute<{ tenant_id: string }>(
+          sql`select tenant_id from tenant_settings`,
+        );
+        expect(rows).toEqual([]);
+      },
+    );
+
+    await tenantFailure({ tenantId: tenantA, requestId: 'settings-forge' }, '42501', (tx) =>
+      tx.execute(sql`
+        insert into tenant_settings (tenant_id, locale)
+        values (${tenantB}::uuid, 'en')
+      `),
+    );
   });
 
   it('enables and forces RLS with a WITH CHECK policy on every tenant table', async () => {
