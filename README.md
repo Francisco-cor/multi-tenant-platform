@@ -68,7 +68,7 @@ Tenant isolation has three layers:
 2. Tenant-scoped repositories require an explicit context; there are no global lookups by ID.
 3. PostgreSQL enforces `FORCE ROW LEVEL SECURITY` inside transactions that set `app.tenant_id`.
 
-The database roles are separated: `platform_app` for tenant requests, `platform_auth` for credentials and sessions, and `platform_worker` for the global relay. The worker uses `BYPASSRLS` only for that relay and does not serve tenant requests. See [tenant isolation](docs/architecture/tenant-isolation.md), [system context](docs/architecture/system-context.md), and the [ADRs](docs/adr/).
+The database roles are separated: `platform_app` for tenant requests, `platform_auth` for credentials and sessions, and `platform_worker` for the global relay. The worker uses explicit global-row policies and `NOINHERIT` instead of `BYPASSRLS`, and never serves tenant requests. See [tenant isolation](docs/architecture/tenant-isolation.md), [system context](docs/architecture/system-context.md), and the [ADRs](docs/adr/).
 
 ## Requirements
 
@@ -148,7 +148,7 @@ scripts/         Dev runner, OpenAPI check, and docs link check
 This is a reference architecture in active development, not a supported production release. Expect breaking changes until a tagged release exists.
 
 - The core flows are implemented and covered by unit and integration tests: tenant isolation, RBAC, invitations, audit, outbox, files, webhooks, and observability.
-- The reference domain modules are partial. Orders do not capture line items or prices, and order creation does not yet reserve inventory. The Stripe adapter has unit tests but has not been tested against the live Stripe API.
+- The reference domain modules are partial. Orders do not capture line items or server-computed prices; checkout can link an active inventory reservation (`reservationId`) and the worker consumes it on payment, but automatic release on a failed payment currently relies on the 15-minute expiry or the explicit release endpoint. The Stripe adapter has unit tests but has not been tested against the live Stripe API.
 - Production gaps are explicit: no KMS or Vault integration, no egress proxy, no Kubernetes or Terraform manifests, no automated backup or point-in-time recovery, and no CDN or antivirus scan for files.
 - The API `/metrics` endpoint checks `METRICS_TOKEN`. When the token is configured, a request without a matching Bearer token gets `403`; a production-like process without a token returns `503`. Token auth does not replace network restrictions: keep the endpoint on a private network or behind an allowlisted proxy.
 - CI evidence covers quality, unit, integration, security, Docker, and same-repository E2E. It does not cover a live payment provider, a real OIDC tenant, or a production cluster.

@@ -68,7 +68,7 @@ El aislamiento por tenant tiene tres capas:
 2. Los repositories con alcance de tenant reciben un contexto explícito; no hay búsquedas globales por ID.
 3. PostgreSQL aplica `FORCE ROW LEVEL SECURITY` dentro de transacciones que fijan `app.tenant_id`.
 
-Los roles de base de datos están separados: `platform_app` para peticiones de tenant, `platform_auth` para credenciales y sesiones, y `platform_worker` para el relay global. El worker usa `BYPASSRLS` solo para ese relay y no sirve peticiones de tenant. Ver [aislamiento por tenant](docs/architecture/tenant-isolation.md), [contexto del sistema](docs/architecture/system-context.md) y los [ADRs](docs/adr/).
+Los roles de base de datos están separados: `platform_app` para peticiones de tenant, `platform_auth` para credenciales y sesiones, y `platform_worker` para el relay global. El worker usa políticas globales explícitas y `NOINHERIT` en lugar de `BYPASSRLS`, y nunca sirve peticiones de tenant. Ver [aislamiento por tenant](docs/architecture/tenant-isolation.md), [contexto del sistema](docs/architecture/system-context.md) y los [ADRs](docs/adr/).
 
 ## Requisitos
 

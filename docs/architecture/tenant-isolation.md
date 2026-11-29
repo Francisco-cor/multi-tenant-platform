@@ -16,12 +16,12 @@
 
 ## 2. Roles de base de datos
 
-| Rol                | Uso                                                   | Aislamiento                                                                         |
-| ------------------ | ----------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `platform_app`     | Requests tenant-scoped y stores de negocio            | RLS `FORCE`; `app.tenant_id`; sesiones user-bound                                   |
-| `platform_auth`    | Login, sesiones, usuarios, invitaciones, credenciales | Camino estrecho; no sirve negocio tenant                                            |
-| `platform_worker`  | Relay global de outbox y jobs cross-tenant            | `BYPASSRLS` deliberado solo para el dispatcher; handlers tenant usan `platform_app` |
-| `platform_auditor` | Lectura de auditoría cross-tenant                     | Solo `platform_audit_log`; no sirve requests                                        |
+| Rol                | Uso                                                   | Aislamiento                                                                                      |
+| ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `platform_app`     | Requests tenant-scoped y stores de negocio            | RLS `FORCE`; `app.tenant_id`; sesiones user-bound                                                |
+| `platform_auth`    | Login, sesiones, usuarios, invitaciones, credenciales | Camino estrecho; no sirve negocio tenant                                                         |
+| `platform_worker`  | Relay global de outbox y jobs cross-tenant            | Sin `BYPASSRLS`: políticas globales explícitas, `NOINHERIT` y handlers tenant con `platform_app` |
+| `platform_auditor` | Lectura de auditoría cross-tenant                     | Solo `platform_audit_log`; no sirve requests                                                     |
 
 `createDatabase` exige `role` salvo `allowUnscoped` explícito y verifica que el rol exista y no tenga `SUPERUSER`/`BYPASSRLS`. `withTenantTransaction` hace `SET LOCAL ROLE` y fija `app.tenant_id`/`app.user_id` dentro de la transacción, por lo que el contexto no queda pegado a una conexión del pool.
 

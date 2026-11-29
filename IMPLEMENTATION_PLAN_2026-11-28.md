@@ -365,3 +365,60 @@ En esta sesión no se declaran verdes los gates que requieren Docker/PostgreSQL/
 3. README y docs reflejan el estado real y la licencia/ownership.
 4. Existe un release candidate `v0.2.0` documentado (aunque no se publique).
 5. El informe final lista commits, ramas, gates ejecutados, no ejecutados y gaps restantes.
+
+---
+
+## 12. Estado de ejecución (2026-11-28, cierre de sesión)
+
+### Completado
+
+- **Fase 1 — API**: UUIDs, moneda ISO-4217, idempotencia ligada al actor, webhooks por `provider_ref`, rate limit de lecturas de pago, paginación keyset de órdenes/reservas y tests de ambos stores.
+- **Fase 2 — Orden/inventario**: migración 0031, `reservationId` en checkout, transacciones persistentes con `FOR UPDATE`, endpoints `release`/`consume`, consumo del worker al pagar, ADR-011 y tests de no-oversell.
+- **Fase 3 — Auth/web**: perfil de seguridad fail-closed, `SECURITY_PROFILE`, dev-login solo loopback, rate limit de OIDC, state cookie limpiada en todo callback, CSRF ligado a la cookie de sesión, validación de `SESSION_COOKIE_DOMAIN`; BFF valida tenant, firma HMAC de headers, origen completo, content-types, límites de body, timeouts, redirects seguros, nav móvil y accesibilidad.
+- **Fase 4 — Worker**: payload real en DLQ, bookkeeping aislado con savepoint, claim de ventanas de maintenance con reintentos, shutdown con exit code correcto, liberación de leases, reclaim con confirmación de ownership, dedupe por tenant.
+- **Fase 5 — Datos/RLS**: migración 0032 (`NOINHERIT`, revokes de `platform_auth`), test de catálogo de RLS/policies/roles/SECURITY DEFINER; verificado contra PostgreSQL real.
+- **Fase 6 — Generalización (parcial)**: `APP_NAME`/`SUPPORT_EMAIL`/branding configurable, paquete `@platform/notifications` con adaptadores noop/console/http, entrega best-effort de invitaciones, guías de configuración/extensión/traducciones, `.env.production.example`.
+- **Fase 7 — OSS/DevOps (parcial)**: README/README.es generalistas, tour sin "entrevista", gobernanza (COC/SUPPORT/GOVERNANCE/MAINTAINERS/CHANGELOG/ROADMAP), Dependabot, release con SBOM/provenance, Alertmanager local, reglas `up`/`absent`, compose hardening, auditoría 2026-11-28 publicada.
+- **Fase 8 — Verificación**: ver abajo.
+
+### Evidencia ejecutada en esta sesión
+
+| Gate                                                 | Resultado                                                   |
+| ---------------------------------------------------- | ----------------------------------------------------------- |
+| `pnpm typecheck`                                     | 11/11 paquetes OK                                           |
+| `pnpm test:unit`                                     | 482 tests, 415 pasados, 0 fallos, 67 integraciones omitidas |
+| `pnpm test:scripts`                                  | 18/18                                                       |
+| `pnpm openapi:check`                                 | 67 operaciones; runtime y spec coinciden                    |
+| `pnpm migrate:check`                                 | 41 migraciones, 0 warnings                                  |
+| `node scripts/check-docs-links.mjs`                  | 69 documentos, sin enlaces roto                             |
+| `pnpm build`                                         | 11/11 tareas OK (API, worker, web/Next)                     |
+| `pnpm lint`                                          | 11/11 OK                                                    |
+| `pnpm format:check`                                  | OK                                                          |
+| Integración DB (PostgreSQL 17 real)                  | 10/10, catálogo de seguridad incluido                       |
+| Integración API (PostgreSQL + Redis + S3Mock)        | 19/19                                                       |
+| Integración worker (PostgreSQL + Redis), DB limpia   | 6/6                                                         |
+| Migraciones desde cero                               | 41/41 aplicadas                                             |
+| `docker compose config`                              | OK (validado por el agente DevOps)                          |
+| `promtool check config/rules`, `amtool check-config` | OK, 29 reglas                                               |
+
+No ejecutados: E2E Playwright, builds de imágenes Docker, despliegue real, Stripe/OIDC reales.
+
+### Gaps que permanecen (explícitos)
+
+1. **i18n de UI**: el shell usa branding configurable pero los textos siguen en español; el README/guías son bilingües. No hay catálogo de mensajes por locale todavía.
+2. **Tenant settings**: no hay tabla/API de branding por tenant (locale, colores, logo). `APP_NAME` es global.
+3. **Invitaciones en web**: el email ya se envía con enlace `/invitations/<token>`, pero falta la página/acción de aceptación en `apps/web`.
+4. **Release de reserva ante pago fallido**: cubierto por expiración y endpoint explícito, no automático en el worker.
+5. **RLS histórica 0026–0028**: no se reescribieron migraciones aplicadas; se añadió 0032 y tests de catálogo. La ventana queda documentada en la auditoría.
+6. **Usuarios globales**: `users` sigue sin RLS y `platform_app` conserva SELECT column-scoped; cambiarlo requiere migrar el login a `tenant_users`/`platform_auth`. Documentado, no resuelto.
+7. **KMS/Vault, egress proxy, Stripe live, K8s/Terraform, backups automáticos, CDN/antivirus**: fuera de alcance, sin cambios.
+8. **Release `v0.2.0`**: el workflow existe, no se ha taggeado ni publicado.
+
+### Cómo revisar esta sesión
+
+```bash
+git log --oneline a3b866f..HEAD
+git diff --stat a3b866f..HEAD
+```
+
+Los commits están agrupados por fase y rama; los merges conservan el contexto de cada workstream.

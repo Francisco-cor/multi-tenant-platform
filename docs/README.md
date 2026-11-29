@@ -16,6 +16,7 @@
 | [`audit/2026-11-28-deep-audit.md`](./audit/2026-11-28-deep-audit.md)           | Auditoría profunda 2026-11-28 (7 áreas)                      |
 | [`glossary.md`](./glossary.md)                                                 | Términos del dominio                                         |
 | [`domain-state-machines.md`](./domain-state-machines.md)                       | Estados de organización, membresía, orden y reserva          |
+
 ## Guías generalistas
 
 Las guías generalistas son canónicas en inglés. Este índice conserva el resumen en español y enlaza la versión autoritativa.
@@ -28,7 +29,6 @@ Las guías generalistas son canónicas en inglés. Este índice conserva el resu
 | [`../.env.production.example`](../.env.production.example) | Plantilla de entorno de producción con placeholders, sin secretos (production template).                       |
 
 Los runbooks y escenarios de fallo pueden seguir en español; al crear o cambiar uno, añade una frase de resumen en inglés a su entrada del índice. Ver [`TRANSLATIONS.md`](./TRANSLATIONS.md).
-
 
 ## Arquitectura
 
