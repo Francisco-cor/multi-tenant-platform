@@ -5,20 +5,21 @@ import { SubmitButton } from '@/components/submit-button';
 import { listFiles } from '@/lib/api';
 import { getPageContext } from '@/lib/context';
 import { formatBytes, formatDate, maxFileSizeLabel, shortId } from '@/lib/format';
+import type { MessageKey } from '@/lib/i18n';
+import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
 import { hasPermission } from '@/lib/permissions';
 
-const ERRORS: Record<string, string> = {
-  csrf: 'La solicitud no procedía del formulario de la aplicación.',
-  file_required: 'Selecciona un archivo antes de enviarlo.',
-  file_too_large: `El archivo supera el máximo de ${maxFileSizeLabel()}.`,
-  invalid_file: 'El tipo o el nombre del archivo no está permitido.',
-  forbidden: 'Tu rol no permite subir archivos.',
-  storage_unavailable:
-    'El almacenamiento de objetos no está disponible. En local, inicia MinIO con docker compose.',
-  upload_expired: 'La ventana de subida caducó. Vuelve a intentarlo.',
-  upload_conflict: 'El archivo no está en un estado que permita finalizar la subida.',
-  tenant_required: 'Falta el contexto de organización.',
+const ERROR_KEYS: Record<string, MessageKey> = {
+  csrf: 'files.error.csrf',
+  file_required: 'files.error.file_required',
+  file_too_large: 'files.error.file_too_large',
+  invalid_file: 'files.error.invalid_file',
+  forbidden: 'files.error.forbidden',
+  storage_unavailable: 'files.error.storage_unavailable',
+  upload_expired: 'files.error.upload_expired',
+  upload_conflict: 'files.error.upload_conflict',
+  tenant_required: 'files.error.tenant_required',
 };
 
 export default async function FilesPage({
@@ -26,41 +27,43 @@ export default async function FilesPage({
 }: {
   searchParams: SearchParams;
 }): Promise<ReactNode> {
-  const { context, host, token } = await getPageContext();
+  const [{ context, host, token }, { locale, t }] = await Promise.all([
+    getPageContext(),
+    getLocaleContext(),
+  ]);
   const principal = { permissions: context.permissions };
   const canRead = hasPermission(principal, 'files:read');
   const canUpload = hasPermission(principal, 'files:upload');
   const files = canRead ? await listFiles(token, host).catch(() => []) : [];
   const error = await firstParam(searchParams, 'error');
+  const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
+  const maxSize = maxFileSizeLabel();
 
   return (
     <div className="stack">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Documentos</p>
-          <h1>Archivos</h1>
-          <p className="lede">
-            Subida directa a almacenamiento de objetos con URL prefirmada; la API solo registra
-            metadatos y pertenencia.
-          </p>
+          <p className="eyebrow">{t('files.eyebrow')}</p>
+          <h1>{t('files.title')}</h1>
+          <p className="lede">{t('files.lede')}</p>
         </div>
       </div>
 
       {ok === 'uploaded' ? (
-        <Alert tone="success" title="Archivo subido">
-          El objeto se almacenó y el registro quedó en estado listo.
+        <Alert tone="success" title={t('files.okTitle')}>
+          {t('files.okBody')}
         </Alert>
       ) : null}
       {error ? (
-        <Alert tone="error" title="No se pudo subir el archivo">
-          {ERRORS[error] ?? 'Se produjo un error inesperado.'}
+        <Alert tone="error" title={t('files.errorTitle')}>
+          {errorKey ? t(errorKey, { max: maxSize }) : t('common.unexpectedError')}
         </Alert>
       ) : null}
 
       {canUpload ? (
         <section className="card" aria-labelledby="subir-archivo">
-          <h2 id="subir-archivo">Subir archivo</h2>
+          <h2 id="subir-archivo">{t('files.uploadTitle')}</h2>
           <form
             action="/api/files/upload"
             method="post"
@@ -68,7 +71,7 @@ export default async function FilesPage({
             className="form-grid"
           >
             <div className="field">
-              <label htmlFor="file-input">Archivo</label>
+              <label htmlFor="file-input">{t('files.fileLabel')}</label>
               <input
                 id="file-input"
                 name="file"
@@ -78,38 +81,38 @@ export default async function FilesPage({
                 aria-describedby="file-hint"
               />
               <span id="file-hint" className="field-hint">
-                Máximo {maxFileSizeLabel()}. PDF, imágenes, texto o CSV.
+                {t('files.fileHint', { max: maxSize })}
               </span>
             </div>
-            <SubmitButton pendingLabel="Subiendo…">Subir</SubmitButton>
+            <SubmitButton pendingLabel={t('files.pending')}>{t('files.submit')}</SubmitButton>
           </form>
         </section>
       ) : null}
 
       <section className="section" aria-labelledby="lista-archivos">
         <div className="section-head">
-          <h2 id="lista-archivos">Archivos de la organización</h2>
-          <span className="muted small">{files.length} visibles</span>
+          <h2 id="lista-archivos">{t('files.listTitle')}</h2>
+          <span className="muted small">{t('files.visible', { count: files.length })}</span>
         </div>
         {!canRead ? (
-          <EmptyState title="Sin acceso a archivos">
-            Tu rol no incluye <span className="mono">files:read</span>.
+          <EmptyState title={t('files.noAccessTitle')}>
+            {t('files.noAccessBody', { permission: 'files:read' })}
           </EmptyState>
         ) : files.length === 0 ? (
-          <EmptyState title="Todavía no hay archivos">
-            {canUpload ? 'Sube el primero con el formulario superior.' : 'Sin archivos.'}
+          <EmptyState title={t('files.emptyTitle')}>
+            {canUpload ? t('files.emptyUpload') : t('files.emptyNone')}
           </EmptyState>
         ) : (
-          <div className="table-wrap" role="region" aria-label="Archivos" tabIndex={0}>
+          <div className="table-wrap" role="region" aria-label={t('files.tableAria')} tabIndex={0}>
             <table>
-              <caption>Metadatos de archivos; el contenido vive en el almacén de objetos.</caption>
+              <caption>{t('files.caption')}</caption>
               <thead>
                 <tr>
-                  <th scope="col">Archivo</th>
-                  <th scope="col">Tipo</th>
-                  <th scope="col">Tamaño</th>
-                  <th scope="col">Estado</th>
-                  <th scope="col">Creado</th>
+                  <th scope="col">{t('files.columnFile')}</th>
+                  <th scope="col">{t('files.columnType')}</th>
+                  <th scope="col">{t('files.columnSize')}</th>
+                  <th scope="col">{t('files.columnStatus')}</th>
+                  <th scope="col">{t('files.columnCreated')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -124,7 +127,7 @@ export default async function FilesPage({
                     <td>
                       <StatusBadge status={file.status} />
                     </td>
-                    <td>{formatDate(file.createdAt)}</td>
+                    <td>{formatDate(file.createdAt, locale)}</td>
                   </tr>
                 ))}
               </tbody>

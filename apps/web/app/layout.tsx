@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import type { ReactNode } from 'react';
+import { LocaleProvider } from '@/components/locale-provider';
 import { appName, tenantBaseDomain } from '@/lib/config';
 import { documentTitle, documentTitleTemplate } from '@/lib/branding';
 import { getLocaleContext } from '@/lib/locale';
@@ -40,10 +41,12 @@ export default async function RootLayout({
   return (
     <html lang={locale}>
       <body>
-        <a className="skip-link" href="#main">
-          {t('shell.skipToContent')}
-        </a>
-        {children}
+        <LocaleProvider locale={locale}>
+          <a className="skip-link" href="#main">
+            {t('shell.skipToContent')}
+          </a>
+          {children}
+        </LocaleProvider>
       </body>
     </html>
   );

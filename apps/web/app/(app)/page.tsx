@@ -5,14 +5,16 @@ import { Alert, EmptyState } from '@/components/feedback';
 import { listBranches, listOrders } from '@/lib/api';
 import { getPageContext } from '@/lib/context';
 import { formatDate, formatMoney, shortId } from '@/lib/format';
+import type { MessageKey } from '@/lib/i18n';
+import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
 import { hasPermission } from '@/lib/permissions';
 
-const SWITCH_ERRORS: Record<string, string> = {
-  switch_forbidden: 'No tienes acceso a esa organización.',
-  switch_failed: 'No se pudo cambiar de organización. Inténtalo de nuevo.',
-  tenant_invalid: 'La organización indicada no es válida.',
-  forbidden: 'No tienes permisos para ver esa organización.',
+const SWITCH_ERROR_KEYS: Record<string, MessageKey> = {
+  switch_forbidden: 'dashboard.error.switch_forbidden',
+  switch_failed: 'dashboard.error.switch_failed',
+  tenant_invalid: 'dashboard.error.tenant_invalid',
+  forbidden: 'dashboard.error.forbidden',
 };
 
 export default async function DashboardPage({
@@ -20,9 +22,13 @@ export default async function DashboardPage({
 }: {
   searchParams: SearchParams;
 }): Promise<ReactNode> {
-  const { context, host, token } = await getPageContext();
+  const [{ context, host, token }, { locale, t }] = await Promise.all([
+    getPageContext(),
+    getLocaleContext(),
+  ]);
   const principal = { permissions: context.permissions };
   const error = await firstParam(searchParams, 'error');
+  const errorKey = error ? SWITCH_ERROR_KEYS[error] : undefined;
   const branches = hasPermission(principal, 'branches:read')
     ? await listBranches(token, host).catch(() => [])
     : [];
@@ -36,54 +42,56 @@ export default async function DashboardPage({
     <div className="stack">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Resumen</p>
-          <h1>Hola, {context.user.displayName}</h1>
+          <p className="eyebrow">{t('dashboard.eyebrow')}</p>
+          <h1>{t('dashboard.title', { name: context.user.displayName })}</h1>
           <p className="lede">
-            Estás operando en <strong>{context.organization.name}</strong> ({host}).
+            {t('dashboard.lede', { organization: context.organization.name, host })}
           </p>
         </div>
         <span className="badge badge-positive">{context.membership.role}</span>
       </div>
 
       {error ? (
-        <Alert tone="error" title="No se pudo completar la acción">
-          {SWITCH_ERRORS[error] ?? 'Se produjo un error inesperado.'}
+        <Alert tone="error" title={t('dashboard.errorTitle')}>
+          {errorKey ? t(errorKey) : t('common.unexpectedError')}
         </Alert>
       ) : null}
 
       <section aria-labelledby="resumen-org" className="grid">
         <article className="card">
-          <p className="card-label">Organización</p>
+          <p className="card-label">{t('dashboard.org')}</p>
           <h2 id="resumen-org">{context.organization.name}</h2>
           <p className="muted small">
-            Identificador <span className="mono">{context.organization.slug}</span> · estado{' '}
-            {context.organization.status}
+            {t('dashboard.orgMeta', {
+              slug: context.organization.slug,
+              status: context.organization.status,
+            })}
           </p>
         </article>
         <article className="card">
-          <p className="card-label">Tu rol</p>
+          <p className="card-label">{t('dashboard.role')}</p>
           <p className="metric">{context.membership.role}</p>
           <p className="muted small">{context.roles.join(', ')}</p>
         </article>
         <article className="card">
-          <p className="card-label">Sucursales</p>
+          <p className="card-label">{t('dashboard.branches')}</p>
           <p className="metric">{branches.length}</p>
           <p className="muted small">
             {hasPermission(principal, 'branches:read') ? (
-              <Link href="/branches">Ver sucursales</Link>
+              <Link href="/branches">{t('dashboard.viewBranches')}</Link>
             ) : (
-              'Sin acceso a sucursales'
+              t('dashboard.noBranchAccess')
             )}
           </p>
         </article>
         <article className="card">
-          <p className="card-label">Pedidos recientes</p>
+          <p className="card-label">{t('dashboard.orders')}</p>
           <p className="metric">{orders.length}</p>
           <p className="muted small">
             {hasPermission(principal, 'orders:read') ? (
-              <Link href="/orders">Ver pedidos</Link>
+              <Link href="/orders">{t('dashboard.viewOrders')}</Link>
             ) : (
-              'Sin acceso a pedidos'
+              t('dashboard.noOrderAccess')
             )}
           </p>
         </article>
@@ -91,38 +99,45 @@ export default async function DashboardPage({
 
       <section className="section" aria-labelledby="pedidos-recientes">
         <div className="section-head">
-          <h2 id="pedidos-recientes">Pedidos recientes</h2>
-          {hasPermission(principal, 'orders:read') ? <Link href="/orders">Todos</Link> : null}
+          <h2 id="pedidos-recientes">{t('dashboard.recentTitle')}</h2>
+          {hasPermission(principal, 'orders:read') ? (
+            <Link href="/orders">{t('dashboard.all')}</Link>
+          ) : null}
         </div>
         {!hasPermission(principal, 'orders:read') ? (
-          <EmptyState title="Sin permiso para ver pedidos">
-            Tu rol no incluye <span className="mono">orders:read</span>.
+          <EmptyState title={t('dashboard.noOrdersPermissionTitle')}>
+            {t('dashboard.noOrdersPermissionBody', { permission: 'orders:read' })}
           </EmptyState>
         ) : recentOrders.length === 0 ? (
-          <EmptyState title="Todavía no hay pedidos">
-            Crea el primer pedido desde la sección Pedidos.
+          <EmptyState title={t('dashboard.emptyOrdersTitle')}>
+            {t('dashboard.emptyOrdersBody')}
           </EmptyState>
         ) : (
-          <div className="table-wrap" role="region" aria-label="Pedidos recientes" tabIndex={0}>
+          <div
+            className="table-wrap"
+            role="region"
+            aria-label={t('dashboard.tableAria')}
+            tabIndex={0}
+          >
             <table>
-              <caption>Últimos {recentOrders.length} pedidos de la organización.</caption>
+              <caption>{t('dashboard.tableCaption', { count: recentOrders.length })}</caption>
               <thead>
                 <tr>
-                  <th scope="col">Pedido</th>
-                  <th scope="col">Importe</th>
-                  <th scope="col">Estado</th>
-                  <th scope="col">Creado</th>
+                  <th scope="col">{t('dashboard.columnOrder')}</th>
+                  <th scope="col">{t('dashboard.columnAmount')}</th>
+                  <th scope="col">{t('dashboard.columnStatus')}</th>
+                  <th scope="col">{t('dashboard.columnCreated')}</th>
                 </tr>
               </thead>
               <tbody>
                 {recentOrders.map((order) => (
                   <tr key={order.id}>
                     <td className="mono">{shortId(order.id)}</td>
-                    <td>{formatMoney(order.amountCents, order.currency)}</td>
+                    <td>{formatMoney(order.amountCents, order.currency, locale)}</td>
                     <td>
                       <StatusBadge status={order.status} />
                     </td>
-                    <td>{formatDate(order.createdAt)}</td>
+                    <td>{formatDate(order.createdAt, locale)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -133,20 +148,23 @@ export default async function DashboardPage({
 
       <section className="section" aria-labelledby="permisos">
         <div className="section-head">
-          <h2 id="permisos">Permisos efectivos</h2>
-          <span className="muted small">{context.permissions.length} capacidades</span>
+          <h2 id="permisos">{t('dashboard.permissionsTitle')}</h2>
+          <span className="muted small">
+            {t('dashboard.permissionsCount', { count: context.permissions.length })}
+          </span>
         </div>
         <div className="card">
-          <p className="muted small">
-            La interfaz oculta las acciones que no puedes realizar; la API vuelve a comprobar cada
-            permiso al recibir la solicitud.
-          </p>
-          <ul className="permission-list" aria-label="Permisos efectivos">
+          <p className="muted small">{t('dashboard.permissionsNote')}</p>
+          <ul className="permission-list" aria-label={t('dashboard.permissionsAria')}>
             {shownPermissions.map((permission) => (
               <li key={permission}>{permission}</li>
             ))}
             {context.permissions.length > shownPermissions.length ? (
-              <li>+{context.permissions.length - shownPermissions.length} más</li>
+              <li>
+                {t('dashboard.more', {
+                  count: context.permissions.length - shownPermissions.length,
+                })}
+              </li>
             ) : null}
           </ul>
         </div>

@@ -1,10 +1,38 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type APIRequestContext, type BrowserContext } from '@playwright/test';
 
+const API = process.env.API_URL || 'http://127.0.0.1:4000';
 const WEB = process.env.WEB_URL || 'http://localhost:3000';
 const BASE_DOMAIN = process.env.TENANT_BASE_DOMAIN || 'app.localhost';
 const WEB_PORT = new URL(WEB).port || '3000';
 const ACME_WEB = `http://acme.${BASE_DOMAIN}:${WEB_PORT}`;
 const LOCALE_COOKIE = 'platform_locale';
+const SESSION_COOKIE = 'platform_web_session';
+
+async function signIn(
+  context: BrowserContext,
+  request: APIRequestContext,
+  userId: string,
+): Promise<void> {
+  const response = await request.post(`${API}/v1/auth/dev-login`, {
+    headers: { host: `acme.${BASE_DOMAIN}`, 'content-type': 'application/json' },
+    data: { userId },
+  });
+  expect(response.status()).toBe(200);
+  const setCookie = (await response.headersArray()).find(
+    (header) => header.name.toLowerCase() === 'set-cookie',
+  )?.value;
+  const token = setCookie?.match(/platform_session=([^;]+)/u)?.[1];
+  if (!token) throw new Error('API did not return a session cookie');
+  await context.addCookies([
+    {
+      name: SESSION_COOKIE,
+      value: token,
+      url: ACME_WEB,
+      httpOnly: true,
+      sameSite: 'Lax',
+    },
+  ]);
+}
 
 test.describe('UI locales', () => {
   test.use({ locale: 'en-US' });
@@ -14,6 +42,19 @@ test.describe('UI locales', () => {
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Sign in to Acme');
     await expect(page.getByRole('link', { name: /Continue with SSO/u })).toBeVisible();
+  });
+
+  test('renders the signed-in shell and dashboard in English', async ({
+    context,
+    page,
+    request,
+  }) => {
+    await signIn(context, request, 'user-alice');
+    await page.goto(`${ACME_WEB}/`);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Hello, Alice Owner');
+    await expect(page.getByRole('navigation')).toContainText('Dashboard');
+    await expect(page.getByRole('link', { name: 'Orders', exact: true })).toBeVisible();
   });
 
   test('stores an explicit locale and keeps it across reloads', async ({ context, page }) => {

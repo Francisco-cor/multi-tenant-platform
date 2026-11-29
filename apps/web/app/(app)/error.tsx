@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, type ReactNode } from 'react';
+import { useLocale } from '@/components/locale-provider';
 
 export default function AppError({
   error,
@@ -9,6 +10,7 @@ export default function AppError({
   error: Error & { digest?: string };
   reset: () => void;
 }): ReactNode {
+  const { t } = useLocale();
   useEffect(() => {
     // Surface the digest in the console without leaking stack traces to the page.
     if (error.digest) console.error('web_error', { digest: error.digest });
@@ -18,24 +20,20 @@ export default function AppError({
   return (
     <div className="auth-page">
       <div className="auth-card">
-        <p className="eyebrow">Error</p>
-        <h1>{forbidden ? 'Acceso no permitido' : 'No se pudo cargar la página'}</h1>
-        <p className="muted">
-          {forbidden
-            ? 'Tu usuario no tiene acceso a esta organización o a esta acción. Si crees que es un error, contacta con un administrador.'
-            : 'La API no respondió correctamente o la operación no está disponible en este momento.'}
-        </p>
+        <p className="eyebrow">{t('error.eyebrow')}</p>
+        <h1>{forbidden ? t('error.deniedTitle') : t('error.title')}</h1>
+        <p className="muted">{forbidden ? t('error.forbiddenBody') : t('error.body')}</p>
         {error.digest ? (
           <p className="muted small">
-            Referencia: <span className="mono">{error.digest}</span>
+            {t('error.reference')} <span className="mono">{error.digest}</span>
           </p>
         ) : null}
         <div className="row-actions">
           <button type="button" className="button" onClick={reset}>
-            Reintentar
+            {t('common.retry')}
           </button>
           <a className="button button-secondary" href="/">
-            Volver al inicio
+            {t('common.backHome')}
           </a>
         </div>
       </div>

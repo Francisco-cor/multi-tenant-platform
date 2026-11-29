@@ -4,17 +4,19 @@ import { Alert, EmptyState } from '@/components/feedback';
 import { SubmitButton } from '@/components/submit-button';
 import { listMembers } from '@/lib/api';
 import { getPageContext } from '@/lib/context';
+import type { MessageKey } from '@/lib/i18n';
+import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
 import { hasPermission } from '@/lib/permissions';
 import { inviteMemberAction, removeMemberAction } from '../actions';
 
-const ERRORS: Record<string, string> = {
-  invalid_email: 'Introduce una dirección de correo válida.',
-  conflict: 'Ese miembro ya existe en la organización.',
-  forbidden: 'Tu rol no permite gestionar miembros.',
-  not_found: 'El miembro ya no existe.',
-  invalid: 'La solicitud no es válida.',
-  unavailable: 'La API no está disponible en este momento.',
+const ERROR_KEYS: Record<string, MessageKey> = {
+  invalid_email: 'members.error.invalid_email',
+  conflict: 'members.error.conflict',
+  forbidden: 'members.error.forbidden',
+  not_found: 'members.error.not_found',
+  invalid: 'members.error.invalid',
+  unavailable: 'members.error.unavailable',
 };
 
 const ROLES = ['operator', 'manager', 'auditor', 'admin'];
@@ -24,58 +26,62 @@ export default async function MembersPage({
 }: {
   searchParams: SearchParams;
 }): Promise<ReactNode> {
-  const { context, host, token } = await getPageContext();
+  const [{ context, host, token }, { t }] = await Promise.all([
+    getPageContext(),
+    getLocaleContext(),
+  ]);
   const principal = { permissions: context.permissions };
   const canRead = hasPermission(principal, 'members:read');
   const canInvite = hasPermission(principal, 'members:invite');
   const canRemove = hasPermission(principal, 'members:remove');
   const members = canRead ? await listMembers(token, host).catch(() => []) : [];
   const error = await firstParam(searchParams, 'error');
+  const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
 
   return (
     <div className="stack">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Equipo</p>
-          <h1>Miembros</h1>
-          <p className="lede">Personas con acceso a {context.organization.name} y su rol.</p>
+          <p className="eyebrow">{t('members.eyebrow')}</p>
+          <h1>{t('members.title')}</h1>
+          <p className="lede">{t('members.lede', { organization: context.organization.name })}</p>
         </div>
       </div>
 
       {ok === 'invited' ? (
-        <Alert tone="success" title="Invitación creada">
-          La persona recibirá un enlace para aceptar la invitación.
+        <Alert tone="success" title={t('members.okInvitedTitle')}>
+          {t('members.okInvitedBody')}
         </Alert>
       ) : null}
       {ok === 'removed' ? (
-        <Alert tone="success" title="Miembro eliminado">
-          El acceso a esta organización se revocó.
+        <Alert tone="success" title={t('members.okRemovedTitle')}>
+          {t('members.okRemovedBody')}
         </Alert>
       ) : null}
       {error ? (
-        <Alert tone="error" title="No se pudo completar la acción">
-          {ERRORS[error] ?? 'Se produjo un error inesperado.'}
+        <Alert tone="error" title={t('members.errorTitle')}>
+          {errorKey ? t(errorKey) : t('common.unexpectedError')}
         </Alert>
       ) : null}
 
       {!canRead ? (
-        <EmptyState title="Sin acceso a miembros">
-          Tu rol no incluye <span className="mono">members:read</span>.
+        <EmptyState title={t('members.noAccessTitle')}>
+          {t('members.noAccessBody', { permission: 'members:read' })}
         </EmptyState>
       ) : members.length === 0 ? (
-        <EmptyState title="No hay miembros visibles" />
+        <EmptyState title={t('members.emptyTitle')} />
       ) : (
-        <div className="table-wrap" role="region" aria-label="Miembros" tabIndex={0}>
+        <div className="table-wrap" role="region" aria-label={t('members.tableAria')} tabIndex={0}>
           <table>
-            <caption>Miembros activos e invitados de la organización.</caption>
+            <caption>{t('members.caption')}</caption>
             <thead>
               <tr>
-                <th scope="col">Persona</th>
-                <th scope="col">Correo</th>
-                <th scope="col">Rol</th>
-                <th scope="col">Estado</th>
-                {canRemove ? <th scope="col">Acciones</th> : null}
+                <th scope="col">{t('members.columnPerson')}</th>
+                <th scope="col">{t('members.columnEmail')}</th>
+                <th scope="col">{t('members.columnRole')}</th>
+                <th scope="col">{t('members.columnStatus')}</th>
+                {canRemove ? <th scope="col">{t('members.columnActions')}</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -85,7 +91,7 @@ export default async function MembersPage({
                   <tr key={member.id}>
                     <td>
                       {member.displayName ?? member.userId}
-                      {isSelf ? <span className="muted small"> (tú)</span> : null}
+                      {isSelf ? <span className="muted small"> {t('members.you')}</span> : null}
                     </td>
                     <td className="muted">{member.email ?? '—'}</td>
                     <td>
@@ -103,9 +109,9 @@ export default async function MembersPage({
                             <input type="hidden" name="membershipId" value={member.id} />
                             <SubmitButton
                               className="button button-danger"
-                              pendingLabel="Eliminando…"
+                              pendingLabel={t('members.removing')}
                             >
-                              Eliminar
+                              {t('members.remove')}
                             </SubmitButton>
                           </form>
                         )}
@@ -121,13 +127,11 @@ export default async function MembersPage({
 
       {canInvite ? (
         <section className="section card" aria-labelledby="invitar-miembro">
-          <h2 id="invitar-miembro">Invitar miembro</h2>
-          <p className="muted small">
-            La invitación caduca en 48 horas. Solo owner y admin pueden invitar.
-          </p>
+          <h2 id="invitar-miembro">{t('members.inviteTitle')}</h2>
+          <p className="muted small">{t('members.inviteHint')}</p>
           <form action={inviteMemberAction} className="form-grid">
             <div className="field">
-              <label htmlFor="invite-email">Correo electrónico</label>
+              <label htmlFor="invite-email">{t('members.emailLabel')}</label>
               <input
                 id="invite-email"
                 name="email"
@@ -138,7 +142,7 @@ export default async function MembersPage({
               />
             </div>
             <div className="field">
-              <label htmlFor="invite-role">Rol</label>
+              <label htmlFor="invite-role">{t('members.roleLabel')}</label>
               <select id="invite-role" name="role" defaultValue="operator">
                 {ROLES.map((role) => (
                   <option key={role} value={role}>
@@ -147,7 +151,9 @@ export default async function MembersPage({
                 ))}
               </select>
             </div>
-            <SubmitButton pendingLabel="Invitando…">Enviar invitación</SubmitButton>
+            <SubmitButton pendingLabel={t('members.inviting')}>
+              {t('members.inviteSubmit')}
+            </SubmitButton>
           </form>
         </section>
       ) : null}

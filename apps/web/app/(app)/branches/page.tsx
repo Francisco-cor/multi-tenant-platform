@@ -4,15 +4,17 @@ import { Alert, EmptyState } from '@/components/feedback';
 import { SubmitButton } from '@/components/submit-button';
 import { listBranches } from '@/lib/api';
 import { getPageContext } from '@/lib/context';
+import type { MessageKey } from '@/lib/i18n';
+import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
 import { hasPermission } from '@/lib/permissions';
 import { createBranchAction } from '../actions';
 
-const ERRORS: Record<string, string> = {
-  invalid: 'Revisa el identificador y el nombre de la sucursal.',
-  conflict: 'Ya existe una sucursal con ese identificador.',
-  forbidden: 'Tu rol no permite crear sucursales.',
-  unavailable: 'La API no está disponible en este momento.',
+const ERROR_KEYS: Record<string, MessageKey> = {
+  invalid: 'branches.error.invalid',
+  conflict: 'branches.error.conflict',
+  forbidden: 'branches.error.forbidden',
+  unavailable: 'branches.error.unavailable',
 };
 
 export default async function BranchesPage({
@@ -20,61 +22,68 @@ export default async function BranchesPage({
 }: {
   searchParams: SearchParams;
 }): Promise<ReactNode> {
-  const { context, host, token } = await getPageContext();
+  const [{ context, host, token }, { t }] = await Promise.all([
+    getPageContext(),
+    getLocaleContext(),
+  ]);
   const principal = { permissions: context.permissions };
   const canRead = hasPermission(principal, 'branches:read');
   const canCreate = hasPermission(principal, 'branches:create');
   const branches = canRead ? await listBranches(token, host).catch(() => []) : [];
   const error = await firstParam(searchParams, 'error');
+  const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
 
   return (
     <div className="stack">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Organización</p>
-          <h1>Sucursales</h1>
-          <p className="lede">Ubicaciones operativas de {context.organization.name}.</p>
+          <p className="eyebrow">{t('branches.eyebrow')}</p>
+          <h1>{t('branches.title')}</h1>
+          <p className="lede">{t('branches.lede', { organization: context.organization.name })}</p>
         </div>
       </div>
 
       {ok === 'branch_created' ? (
-        <Alert tone="success" title="Sucursal creada">
-          La nueva ubicación ya está disponible para pedidos e inventario.
+        <Alert tone="success" title={t('branches.okTitle')}>
+          {t('branches.okBody')}
         </Alert>
       ) : null}
       {error ? (
-        <Alert tone="error" title="No se pudo crear la sucursal">
-          {ERRORS[error] ?? 'Se produjo un error inesperado.'}
+        <Alert tone="error" title={t('branches.errorTitle')}>
+          {errorKey ? t(errorKey) : t('common.unexpectedError')}
         </Alert>
       ) : null}
 
       {!canRead ? (
-        <EmptyState title="Sin acceso a sucursales">
-          Tu rol no incluye <span className="mono">branches:read</span>.
+        <EmptyState title={t('branches.noAccessTitle')}>
+          {t('branches.noAccessBody', { permission: 'branches:read' })}
         </EmptyState>
       ) : (
         <section aria-labelledby="lista-sucursales">
           <div className="section-head">
-            <h2 id="lista-sucursales">Sucursales activas</h2>
-            <span className="muted small">{branches.length} en total</span>
+            <h2 id="lista-sucursales">{t('branches.listTitle')}</h2>
+            <span className="muted small">{t('branches.total', { count: branches.length })}</span>
           </div>
           {branches.length === 0 ? (
-            <EmptyState title="No hay sucursales todavía">
-              {canCreate
-                ? 'Crea la primera con el formulario inferior.'
-                : 'Pide a un administrador que cree una.'}
+            <EmptyState title={t('branches.emptyTitle')}>
+              {canCreate ? t('branches.emptyCreate') : t('branches.emptyAsk')}
             </EmptyState>
           ) : (
-            <div className="table-wrap" role="region" aria-label="Sucursales" tabIndex={0}>
+            <div
+              className="table-wrap"
+              role="region"
+              aria-label={t('branches.tableAria')}
+              tabIndex={0}
+            >
               <table>
-                <caption>Ubicaciones de la organización y su estado.</caption>
+                <caption>{t('branches.caption')}</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Nombre</th>
-                    <th scope="col">Identificador</th>
-                    <th scope="col">Descripción</th>
-                    <th scope="col">Estado</th>
+                    <th scope="col">{t('branches.columnName')}</th>
+                    <th scope="col">{t('branches.columnSlug')}</th>
+                    <th scope="col">{t('branches.columnDescription')}</th>
+                    <th scope="col">{t('branches.columnStatus')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -97,17 +106,15 @@ export default async function BranchesPage({
 
       {canCreate ? (
         <section className="section card" aria-labelledby="crear-sucursal">
-          <h2 id="crear-sucursal">Nueva sucursal</h2>
-          <p className="muted small">
-            El identificador se usa en URLs y no se puede cambiar después.
-          </p>
+          <h2 id="crear-sucursal">{t('branches.formTitle')}</h2>
+          <p className="muted small">{t('branches.formHint')}</p>
           <form action={createBranchAction} className="form-grid">
             <div className="field">
-              <label htmlFor="branch-name">Nombre</label>
+              <label htmlFor="branch-name">{t('branches.nameLabel')}</label>
               <input id="branch-name" name="name" required maxLength={120} autoComplete="off" />
             </div>
             <div className="field">
-              <label htmlFor="branch-slug">Identificador</label>
+              <label htmlFor="branch-slug">{t('branches.slugLabel')}</label>
               <input
                 id="branch-slug"
                 name="slug"
@@ -118,11 +125,11 @@ export default async function BranchesPage({
                 aria-describedby="branch-slug-hint"
               />
               <span id="branch-slug-hint" className="field-hint">
-                Minúsculas, números y guiones.
+                {t('branches.slugHint')}
               </span>
             </div>
             <div className="field">
-              <label htmlFor="branch-description">Descripción (opcional)</label>
+              <label htmlFor="branch-description">{t('branches.descriptionLabel')}</label>
               <input
                 id="branch-description"
                 name="description"
@@ -130,7 +137,7 @@ export default async function BranchesPage({
                 autoComplete="off"
               />
             </div>
-            <SubmitButton pendingLabel="Creando…">Crear sucursal</SubmitButton>
+            <SubmitButton pendingLabel={t('branches.pending')}>{t('branches.submit')}</SubmitButton>
           </form>
         </section>
       ) : null}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, type ReactNode } from 'react';
+import { useLocale } from '@/components/locale-provider';
 
 /**
  * Root error boundary. The `(app)` layout resolves tenant context, so a 403
@@ -13,6 +14,7 @@ export default function RootError({
   error: Error & { digest?: string };
   reset: () => void;
 }): ReactNode {
+  const { t } = useLocale();
   useEffect(() => {
     if (error.digest) console.error('web_error', { digest: error.digest });
   }, [error.digest]);
@@ -24,26 +26,20 @@ export default function RootError({
   return (
     <main id="main" className="auth-page" tabIndex={-1}>
       <div className="auth-card">
-        <p className="eyebrow">{forbidden ? 'Acceso restringido' : 'Error'}</p>
-        <h1>
-          {forbidden ? 'No tienes acceso a esta organización' : 'No se pudo cargar la página'}
-        </h1>
-        <p className="muted">
-          {forbidden
-            ? 'Tu usuario no pertenece a esta organización o no tiene permiso para esta acción. Si crees que es un error, contacta con un administrador.'
-            : 'La API no respondió correctamente o la operación no está disponible en este momento.'}
-        </p>
+        <p className="eyebrow">{forbidden ? t('error.forbiddenEyebrow') : t('error.eyebrow')}</p>
+        <h1>{forbidden ? t('error.forbiddenTitle') : t('error.title')}</h1>
+        <p className="muted">{forbidden ? t('error.forbiddenBody') : t('error.body')}</p>
         {error.digest ? (
           <p className="muted small">
-            Referencia: <span className="mono">{error.digest}</span>
+            {t('error.reference')} <span className="mono">{error.digest}</span>
           </p>
         ) : null}
         <div className="row-actions">
           <button type="button" className="button" onClick={reset}>
-            Reintentar
+            {t('common.retry')}
           </button>
           <a className="button button-secondary" href="/">
-            Volver al inicio
+            {t('common.backHome')}
           </a>
         </div>
       </div>

@@ -1,7 +1,13 @@
-export function formatMoney(amountCents: number, currency: string): string {
+import type { Locale } from './i18n';
+
+function intlLocale(locale: Locale): string {
+  return locale === 'es' ? 'es-ES' : 'en-US';
+}
+
+export function formatMoney(amountCents: number, currency: string, locale: Locale): string {
   const amount = amountCents / 100;
   try {
-    return new Intl.NumberFormat('es-ES', {
+    return new Intl.NumberFormat(intlLocale(locale), {
       style: 'currency',
       currency,
       maximumFractionDigits: 2,
@@ -11,19 +17,19 @@ export function formatMoney(amountCents: number, currency: string): string {
   }
 }
 
-export function formatDate(timestamp: number | string | Date): string {
+export function formatDate(timestamp: number | string | Date, locale: Locale): string {
   const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('es-ES', {
+  return new Intl.DateTimeFormat(intlLocale(locale), {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(date);
 }
 
-export function formatDateOnly(timestamp: number | string | Date): string {
+export function formatDateOnly(timestamp: number | string | Date, locale: Locale): string {
   const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium' }).format(date);
+  return new Intl.DateTimeFormat(intlLocale(locale), { dateStyle: 'medium' }).format(date);
 }
 
 export function formatBytes(bytes: number): string {

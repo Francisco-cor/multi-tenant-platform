@@ -6,17 +6,19 @@ import { SubmitButton } from '@/components/submit-button';
 import { listBranches, listOrders } from '@/lib/api';
 import { getPageContext } from '@/lib/context';
 import { formatDate, formatMoney, shortId } from '@/lib/format';
+import type { MessageKey } from '@/lib/i18n';
+import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
 import { hasPermission } from '@/lib/permissions';
 import { createOrderAction } from '../actions';
 
-const ERRORS: Record<string, string> = {
-  invalid_amount: 'El importe debe ser mayor que cero y menor que un millón.',
-  invalid_currency: 'La moneda debe ser un código ISO de tres letras.',
-  invalid_request: 'El formulario caducó. Recarga la página e inténtalo de nuevo.',
-  forbidden: 'Tu rol no permite crear pedidos.',
-  conflict: 'La operación entra en conflicto con el estado actual.',
-  unavailable: 'La API no está disponible en este momento.',
+const ERROR_KEYS: Record<string, MessageKey> = {
+  invalid_amount: 'orders.error.invalid_amount',
+  invalid_currency: 'orders.error.invalid_currency',
+  invalid_request: 'orders.error.invalid_request',
+  forbidden: 'orders.error.forbidden',
+  conflict: 'orders.error.conflict',
+  unavailable: 'orders.error.unavailable',
 };
 
 export default async function OrdersPage({
@@ -24,7 +26,10 @@ export default async function OrdersPage({
 }: {
   searchParams: SearchParams;
 }): Promise<ReactNode> {
-  const { context, host, token } = await getPageContext();
+  const [{ context, host, token }, { locale, t }] = await Promise.all([
+    getPageContext(),
+    getLocaleContext(),
+  ]);
   const principal = { permissions: context.permissions };
   const canRead = hasPermission(principal, 'orders:read');
   const canCreate = hasPermission(principal, 'orders:create');
@@ -33,6 +38,7 @@ export default async function OrdersPage({
   const orders = canRead ? await listOrders(token, host).catch(() => []) : [];
   const branches = canReadBranches ? await listBranches(token, host).catch(() => []) : [];
   const error = await firstParam(searchParams, 'error');
+  const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
   const idempotencyNonce = crypto.randomUUID().replace(/-/gu, '');
 
@@ -40,45 +46,43 @@ export default async function OrdersPage({
     <div className="stack">
       <div className="page-header">
         <div>
-          <p className="eyebrow">Operaciones</p>
-          <h1>Pedidos</h1>
-          <p className="lede">Pedidos de {context.organization.name} con seguimiento de pago.</p>
+          <p className="eyebrow">{t('orders.eyebrow')}</p>
+          <h1>{t('orders.title')}</h1>
+          <p className="lede">{t('orders.lede', { organization: context.organization.name })}</p>
         </div>
-        <span className="muted small">{orders.length} recientes</span>
+        <span className="muted small">{t('orders.recent', { count: orders.length })}</span>
       </div>
 
       {ok === 'order_created' ? (
-        <Alert tone="success" title="Pedido creado">
-          El pedido se registró con su intento de pago asociado.
+        <Alert tone="success" title={t('orders.okTitle')}>
+          {t('orders.okBody')}
         </Alert>
       ) : null}
       {error ? (
-        <Alert tone="error" title="No se pudo crear el pedido">
-          {ERRORS[error] ?? 'Se produjo un error inesperado.'}
+        <Alert tone="error" title={t('orders.errorTitle')}>
+          {errorKey ? t(errorKey) : t('common.unexpectedError')}
         </Alert>
       ) : null}
 
       {!canRead ? (
-        <EmptyState title="Sin acceso a pedidos">
-          Tu rol no incluye <span className="mono">orders:read</span>.
+        <EmptyState title={t('orders.noAccessTitle')}>
+          {t('orders.noAccessBody', { permission: 'orders:read' })}
         </EmptyState>
       ) : orders.length === 0 ? (
-        <EmptyState title="Todavía no hay pedidos">
-          {canCreate
-            ? 'Crea el primero con el formulario inferior.'
-            : 'Sin pedidos en esta organización.'}
+        <EmptyState title={t('orders.emptyTitle')}>
+          {canCreate ? t('orders.emptyCreate') : t('orders.emptyNone')}
         </EmptyState>
       ) : (
-        <div className="table-wrap" role="region" aria-label="Pedidos" tabIndex={0}>
+        <div className="table-wrap" role="region" aria-label={t('orders.tableAria')} tabIndex={0}>
           <table>
-            <caption>Pedidos más recientes de la organización.</caption>
+            <caption>{t('orders.caption')}</caption>
             <thead>
               <tr>
-                <th scope="col">Pedido</th>
-                <th scope="col">Sucursal</th>
-                <th scope="col">Importe</th>
-                <th scope="col">Estado</th>
-                <th scope="col">Creado</th>
+                <th scope="col">{t('orders.columnOrder')}</th>
+                <th scope="col">{t('orders.columnBranch')}</th>
+                <th scope="col">{t('orders.columnAmount')}</th>
+                <th scope="col">{t('orders.columnStatus')}</th>
+                <th scope="col">{t('orders.columnCreated')}</th>
               </tr>
             </thead>
             <tbody>
@@ -90,11 +94,11 @@ export default async function OrdersPage({
                       {shortId(order.id)}
                     </td>
                     <td>{branch?.name ?? order.branchId}</td>
-                    <td>{formatMoney(order.amountCents, order.currency)}</td>
+                    <td>{formatMoney(order.amountCents, order.currency, locale)}</td>
                     <td>
                       <StatusBadge status={order.status} />
                     </td>
-                    <td>{formatDate(order.createdAt)}</td>
+                    <td>{formatDate(order.createdAt, locale)}</td>
                   </tr>
                 );
               })}
@@ -105,17 +109,16 @@ export default async function OrdersPage({
 
       {canCreate ? (
         <section className="section card" aria-labelledby="crear-pedido">
-          <h2 id="crear-pedido">Nuevo pedido</h2>
+          <h2 id="crear-pedido">{t('orders.formTitle')}</h2>
           {branches.length === 0 ? (
             <p className="muted">
-              Necesitas una sucursal antes de crear pedidos.{' '}
-              <Link href="/branches">Crear sucursal</Link>
+              {t('orders.needsBranch')} <Link href="/branches">{t('orders.createBranch')}</Link>
             </p>
           ) : (
             <form action={createOrderAction} className="form-grid">
               <input type="hidden" name="idempotencyKey" value={idempotencyNonce} />
               <div className="field">
-                <label htmlFor="order-branch">Sucursal</label>
+                <label htmlFor="order-branch">{t('orders.branchLabel')}</label>
                 <select id="order-branch" name="branchId" required defaultValue={branches[0]?.id}>
                   {branches.map((branch) => (
                     <option key={branch.id} value={branch.id}>
@@ -125,7 +128,7 @@ export default async function OrdersPage({
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="order-amount">Importe</label>
+                <label htmlFor="order-amount">{t('orders.amountLabel')}</label>
                 <input
                   id="order-amount"
                   name="amount"
@@ -138,25 +141,21 @@ export default async function OrdersPage({
                   aria-describedby="order-amount-hint"
                 />
                 <span id="order-amount-hint" className="field-hint">
-                  En unidades de la moneda (p. ej. 19,99).
+                  {t('orders.amountHint')}
                 </span>
               </div>
               <div className="field">
-                <label htmlFor="order-currency">Moneda</label>
+                <label htmlFor="order-currency">{t('orders.currencyLabel')}</label>
                 <select id="order-currency" name="currency" defaultValue="USD">
                   <option value="USD">USD</option>
                   <option value="EUR">EUR</option>
                   <option value="MXN">MXN</option>
                 </select>
               </div>
-              <SubmitButton pendingLabel="Creando…">Crear pedido</SubmitButton>
+              <SubmitButton pendingLabel={t('orders.pending')}>{t('orders.submit')}</SubmitButton>
             </form>
           )}
-          <p className="muted small section">
-            Cada formulario lleva una clave de idempotencia estable: reintentar el mismo envío
-            devuelve el mismo pedido y no duplica el cobro. Si cambias el importe, la sucursal o la
-            moneda, se crea un pedido nuevo.
-          </p>
+          <p className="muted small section">{t('orders.idempotencyNote')}</p>
         </section>
       ) : null}
     </div>

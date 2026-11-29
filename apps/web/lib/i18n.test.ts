@@ -22,6 +22,14 @@ describe('UI message catalog', () => {
       'invitations.accept',
       'invitations.error.invalid',
       'notFound.reason.missing_tenant',
+      'status.pending_payment',
+      'dashboard.title',
+      'branches.error.conflict',
+      'orders.idempotencyNote',
+      'inventory.reserveNote',
+      'files.error.file_too_large',
+      'members.error.invalid_email',
+      'error.forbiddenTitle',
     ] as const;
     for (const key of keys) {
       expect(english(key)).not.toBe(key);
@@ -39,6 +47,7 @@ describe('UI message catalog', () => {
     );
     expect(interpolate('Hello {name}', { other: 'x' })).toBe('Hello {name}');
     expect(interpolate('Hello {name}', { name: 'Ada' })).toBe('Hello Ada');
+    expect(interpolate('Maximum {max}.', { max: '10 MB' })).toBe('Maximum 10 MB.');
   });
 
   it('recognises only compiled locale identifiers', () => {
