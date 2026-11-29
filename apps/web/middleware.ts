@@ -1,5 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { tenantAllowlist, tenantBaseDomain, isProduction, sessionCookieName } from './lib/config';
+import {
+  tenantAllowlist,
+  tenantBaseDomain,
+  isProduction,
+  sessionCookieName,
+  internalTenantSecret,
+} from './lib/config';
+import { signTenantProof } from './lib/tenant-proof';
 import { parseTenantHost, normalizeHostWithPort, normalizeHostHeader } from './lib/tenant';
 
 const TENANT_HEADER = 'x-tenant-slug';
@@ -57,7 +64,7 @@ function tenantNotFound(request: NextRequest, reason: string, csp: string): Next
   return response;
 }
 
-export function middleware(request: NextRequest): NextResponse {
+export async function middleware(request: NextRequest): Promise<NextResponse> {
   const nonce = crypto.randomUUID().replace(/-/gu, '');
   const csp = buildCsp(nonce);
   const pathname = request.nextUrl.pathname;
@@ -132,6 +139,15 @@ export function middleware(request: NextRequest): NextResponse {
   requestHeaders.set(TENANT_BASE_HEADER, resolved.tenant.baseDomain);
   requestHeaders.set('x-nonce', nonce);
   requestHeaders.set('content-security-policy', csp);
+  // Prove to the BFF that these tenant headers came from this middleware, not
+  // from a caller that reached the Next port directly.
+  requestHeaders.delete('x-tenant-proof');
+  if (internalTenantSecret) {
+    requestHeaders.set(
+      'x-tenant-proof',
+      await signTenantProof(internalTenantSecret, resolved.tenant.slug, tenantHost),
+    );
+  }
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set('content-security-policy', csp);

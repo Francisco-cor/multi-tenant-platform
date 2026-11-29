@@ -1,5 +1,11 @@
 import { NextResponse } from 'next/server';
-import { apiBaseUrl, tenantAllowlist, tenantBaseDomain } from '@/lib/config';
+import {
+  apiBaseUrl,
+  internalTenantSecret,
+  tenantAllowlist,
+  tenantBaseDomain,
+} from '@/lib/config';
+import { verifyTenantProof } from '@/lib/tenant-proof';
 import { apiTransport } from '@/lib/api-transport';
 import { isSameOriginRequest } from '@/lib/request';
 import { readSessionToken } from '@/lib/session';
@@ -106,6 +112,22 @@ async function proxy(
   const tenant = parseTenantHost(rawHost, tenantBaseDomain, { allowlist: tenantAllowlist });
   if (!tenant.ok) {
     return errorResponse(404, 'TENANT_NOT_FOUND', 'Unknown tenant host', requestId);
+  }
+  const proofSlug = request.headers.get('x-tenant-slug');
+  if (!proofSlug || proofSlug !== tenant.tenant.slug) {
+    return errorResponse(403, 'TENANT_PROOF_INVALID', 'Tenant headers do not match', requestId);
+  }
+  if (!internalTenantSecret) {
+    return errorResponse(
+      503,
+      'TENANT_PROOF_UNCONFIGURED',
+      'Tenant proof secret is not configured',
+      requestId,
+    );
+  }
+  const proof = request.headers.get('x-tenant-proof');
+  if (!(await verifyTenantProof(internalTenantSecret, proofSlug, rawHost, proof))) {
+    return errorResponse(403, 'TENANT_PROOF_INVALID', 'Tenant proof is invalid', requestId);
   }
 
   const { path } = await context.params;

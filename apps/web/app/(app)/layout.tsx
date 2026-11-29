@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { NavLink } from '@/components/nav-link';
 import { RoleBadge } from '@/components/badges';
 import { getPageContext } from '@/lib/context';
+import { appName } from '@/lib/config';
+import { brandInitials } from '@/lib/branding';
 import { hasPermission, type Permission } from '@/lib/permissions';
 
 const NAV: Array<{ href: string; label: string; permission?: Permission }> = [
@@ -27,10 +29,10 @@ export default async function AppLayout({ children }: { children: ReactNode }): 
             <NavLink href="/">
               <span className="brand">
                 <span className="brand-mark" aria-hidden="true">
-                  OH
+                  {brandInitials(appName)}
                 </span>
                 <span>
-                  <span className="brand-sub">Operations Hub</span>
+                  <span className="brand-sub">{appName}</span>
                   {organization.name}
                 </span>
               </span>
