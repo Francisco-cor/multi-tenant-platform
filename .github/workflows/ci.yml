@@ -242,7 +242,8 @@ jobs:
 
   codeql:
     # Code scanning needs GHAS on private repos, and forks cannot receive
-    # security-events:write. Run only when the repo can actually upload.
+    # security-events:write. Run only when the repo can actually upload; the
+    # ci-gate job reports the skip explicitly instead of silently passing.
     if: >-
       ${{ (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository) &&
@@ -285,6 +286,10 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
+      - name: Build metadata (ISO-8601 timestamp)
+        id: build-meta
+        run: echo "date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+
       - name: Build ${{ matrix.service }} image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -294,7 +299,7 @@ jobs:
           tags: platform-${{ matrix.service }}:ci
           build-args: |
             COMMIT_SHA=${{ github.sha }}
-            BUILD_DATE=${{ github.run_id }}
+            BUILD_DATE=${{ steps.build-meta.outputs.date }}
           cache-from: type=gha,scope=${{ matrix.service }}
           # Writing the shared GHA cache is only safe/possible for trusted
           # branches; fork PRs still benefit from cache-from.
@@ -327,7 +332,7 @@ jobs:
     # In-memory API + fake S3 + Next dev server(s) are started by
     # playwright.config.ts, so no Postgres/Redis services or secrets are needed.
     # Only same-repository PRs and main run this: fork PRs never execute here
-    # with repository context.
+    # with repository context, and ci-gate records that skip explicitly.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -371,3 +376,79 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+
+  dependency-review:
+    # Diff direct and transitive dependencies against the base ref before merge.
+    # No write permission is requested, so this also runs on fork heads. On
+    # private repos the dependency graph needs GitHub Advanced Security, the same
+    # constraint as CodeQL.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Dependency review (fail on high)
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
+
+  ci-gate:
+    # Explicit aggregator for conditional jobs. A skipped job reports success to
+    # branch protection, so this check surfaces skips in the job summary and
+    # fails on failures, cancellations and unexpected skips.
+    if: always()
+    needs: [quality, unit, integration, security, docker, codeql, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Evaluate required jobs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          CODEQL_ENABLED: ${{ github.event.repository.visibility == 'public' || vars.ENABLE_CODEQL == 'true' }}
+        run: |
+          node <<'NODE'
+          const needs = JSON.parse(process.env.NEEDS);
+          const isFork = process.env.IS_FORK === 'true';
+          const codeqlEnabled = process.env.CODEQL_ENABLED === 'true';
+          const rows = [];
+          const skippedByDesign = [];
+          let failed = false;
+
+          for (const [job, info] of Object.entries(needs)) {
+            rows.push(`| ${job} | ${info.result} |`);
+            if (info.result === 'failure' || info.result === 'cancelled') failed = true;
+            if (info.result !== 'skipped') continue;
+            if (job === 'e2e' && isFork) skippedByDesign.push(job);
+            else if (job === 'codeql' && (!codeqlEnabled || isFork)) skippedByDesign.push(job);
+            else failed = true;
+          }
+
+          const lines = ['## Required checks', '', '| Job | Result |', '| --- | --- |', ...rows, ''];
+          if (skippedByDesign.length > 0) {
+            const reason = isFork
+              ? 'fork PR: no repository security context'
+              : 'CodeQL disabled on this repository (private repo without GHAS/ENABLE_CODEQL)';
+            lines.push(
+              `> Skipped by design: **${skippedByDesign.join(', ')}** (${reason}).`,
+              '> A maintainer must review the diff and run the equivalent checks before merge;',
+              '> this gate does not treat the skip as evidence that they passed.',
+              '',
+            );
+            console.log(`::warning title=Required checks skipped::${skippedByDesign.join(', ')} skipped; require maintainer review before merge.`);
+          }
+          lines.push(failed ? '**Result: failed**' : '**Result: passed**', '');
+          require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join('\n'));
+          console.log(lines.join('\n'));
+          if (failed) {
+            console.error('A required job failed, was cancelled, or skipped unexpectedly.');
+            process.exit(1);
+          }
+          NODE

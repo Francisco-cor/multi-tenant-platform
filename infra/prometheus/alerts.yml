@@ -186,3 +186,149 @@ groups:
         annotations:
           summary: 'Webhook egress denied by policy'
           description: 'A webhook target was blocked (SSRF/private range/DNS). Inspect the denied host and the endpoint owner.'
+
+  # Liveness and data-presence rules. Value-only rules go permanently false when
+  # the emitter dies, so these alert on `up`, absent series and stale samples.
+  - name: liveness
+    interval: 30s
+    rules:
+      - alert: ApiDown
+        expr: up{job="api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          owner: platform-api
+          runbook: docs/runbooks/observability.md#alertmanager-y-token-de-scrape
+        annotations:
+          summary: 'API scrape target is down'
+          description: 'Prometheus cannot scrape the API. Check the process; a 401 means METRICS_TOKEN and the Prometheus token file drifted.'
+
+      - alert: WorkerDown
+        expr: up{job="worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          owner: platform-worker
+          runbook: docs/runbooks/worker-failure.md
+        annotations:
+          summary: 'Worker scrape target is down'
+          description: 'Outbox relay, DLQ and payment reconciliation stop silently when the worker dies. Check worker logs and WORKER_METRICS_TOKEN.'
+
+      - alert: PostgresExporterDown
+        expr: up{job="postgres"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          owner: platform-db
+        annotations:
+          summary: 'postgres-exporter is down'
+          description: 'DB metrics are missing and Postgres itself may be down. Check postgres and postgres-exporter.'
+
+      - alert: OtelCollectorDown
+        expr: up{job="otel-collector"} == 0
+        for: 2m
+        labels:
+          severity: warning
+          owner: platform-infra
+        annotations:
+          summary: 'OpenTelemetry collector is down'
+          description: 'Traces are no longer exported; local metrics scraping is unaffected.'
+
+      - alert: PrometheusDown
+        expr: up{job="prometheus"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          owner: platform-infra
+        annotations:
+          summary: 'Prometheus self-scrape is failing'
+          description: 'Prometheus cannot scrape itself; rule evaluation, and therefore every alert, is at risk.'
+
+      - alert: AlertmanagerDown
+        expr: up{job="alertmanager"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          owner: platform-infra
+          runbook: docs/runbooks/observability.md#alertmanager-y-token-de-scrape
+        annotations:
+          summary: 'Alertmanager is down'
+          description: 'Prometheus alerts have no delivery path. Check the alertmanager container and its healthcheck.'
+
+      - alert: ScrapeTargetMissing
+        expr: count(up{job=~"api|worker|postgres|otel-collector|prometheus|alertmanager"}) < 6
+        for: 5m
+        labels:
+          severity: critical
+          owner: platform-infra
+          runbook: docs/runbooks/observability.md#alertmanager-y-token-de-scrape
+        annotations:
+          summary: 'Expected scrape target is absent from the TSDB'
+          description: 'Fewer than 6 liveness targets exist, so a job was removed from the config or its series went stale. Check prometheus.yml and /targets.'
+
+      - alert: TargetScrapeStale
+        expr: time() - timestamp(up{job=~"api|worker|postgres|otel-collector|prometheus|alertmanager"}) > 120
+        for: 2m
+        labels:
+          severity: warning
+          owner: platform-infra
+        annotations:
+          summary: 'Scrape sample for {{ $labels.job }} is older than 120s'
+          description: 'The up series stopped refreshing: the scrape loop is stalled or the target disappeared without a final failed scrape.'
+
+      - alert: AlertmanagerNotificationsFailing
+        expr: increase(alertmanager_notifications_failed_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          owner: platform-infra
+          runbook: docs/runbooks/observability.md#alertmanager-y-token-de-scrape
+        annotations:
+          summary: 'Alertmanager failed to send notifications'
+          description: 'A receiver rejected deliveries. The local receiver is a no-op; production receivers must be checked.'
+
+      - alert: OutboxLagMetricMissing
+        expr: absent(outbox_lag_seconds)
+        for: 5m
+        labels:
+          severity: critical
+          owner: platform-worker
+          runbook: docs/runbooks/dlq-replay.md
+        annotations:
+          summary: 'outbox_lag_seconds is absent'
+          description: 'No emitter exports the lag gauge, so OutboxLag can never fire. Check api and worker /metrics.'
+
+      - alert: DlqMetricMissing
+        expr: absent(dlq_size)
+        for: 5m
+        labels:
+          severity: warning
+          owner: platform-worker
+          runbook: docs/runbooks/dlq-replay.md
+        annotations:
+          summary: 'dlq_size is absent'
+          description: 'The DLQ gauge is not being exported; DLQNonEmpty is blind.'
+
+      - alert: PaymentUnknownMetricMissing
+        expr: absent(payment_unknown)
+        for: 5m
+        labels:
+          severity: critical
+          owner: platform-payments
+          runbook: docs/runbooks/payment-unknown.md
+        annotations:
+          summary: 'payment_unknown is absent'
+          description: 'The payment reconciler gauge is not exported; PaymentUnknown is blind.'
+
+      - alert: BusinessMetricStale
+        expr: |
+          time() - timestamp(outbox_lag_seconds) > 300
+          or time() - timestamp(dlq_size) > 300
+          or time() - timestamp(payment_unknown) > 300
+        for: 2m
+        labels:
+          severity: warning
+          owner: platform-worker
+        annotations:
+          summary: 'Business gauge is stale'
+          description: 'A gauge series still exists but has not been refreshed for 5m; the emitter is stuck while the endpoint stays up.'

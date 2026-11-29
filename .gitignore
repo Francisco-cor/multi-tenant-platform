@@ -3,6 +3,8 @@ node_modules/
 .pnpm-store/
 
 # Local environment and secrets
+# Real metrics scrape token; the tracked placeholder is metrics-token.example.
+infra/prometheus/metrics-token
 .env
 .env.*
 !.env.example
