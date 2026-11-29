@@ -12,6 +12,8 @@ import { workerMetrics } from '../worker-metrics.js';
 /** Outbox events are only dead-lettered once they are old *and* repeatedly failing. */
 export const OUTBOX_DEAD_LETTER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const OUTBOX_DEAD_LETTER_MIN_ATTEMPTS = 5;
+/** Poison events are quarantined at this attempt count even when younger than the age rule. */
+export const OUTBOX_DEAD_LETTER_MAX_ATTEMPTS = 25;
 /** Rows published per transaction. Small enough to keep the row lock bounded. */
 export const OUTBOX_CHUNK_SIZE = 10;
 
@@ -20,6 +22,7 @@ export interface OutboxRelayOptions {
   queueFactory: QueueFactory;
   /** Max events resolved per run; work is chunked into small transactions. */
   chunkSize?: number | undefined;
+  /** App clock fallback; event age normally comes from the database (F14). */
   now?: (() => Date) | undefined;
 }
 
@@ -52,6 +55,8 @@ interface OutboxRow extends Record<string, unknown> {
   attempts: number;
   correlation_id: string | null;
   created_at: string;
+  /** Age in milliseconds computed by the database clock (F14). */
+  age_ms?: number | string | null;
 }
 
 function decodePayload(value: unknown): unknown {
@@ -93,10 +98,11 @@ export function buildOutboxDlqPayload(ev: OutboxRow): JobPayload {
  *   slow/duplicated relay cannot publish the same event twice (P2-7).
  * - Payload decoding happens inside the per-event `try`, so one poison event is
  *   isolated instead of failing the whole batch.
- * - Failures retry with capped jittered backoff; an event is dead-lettered only
- *   when it is older than {@link OUTBOX_DEAD_LETTER_MAX_AGE_MS} and has at least
- *   {@link OUTBOX_DEAD_LETTER_MIN_ATTEMPTS} attempts (P1-3). A short Redis
- *   outage therefore never loses events.
+ * - Failures retry with capped jittered backoff; an event is dead-lettered once
+ *   it has at least {@link OUTBOX_DEAD_LETTER_MIN_ATTEMPTS} attempts and is
+ *   older than {@link OUTBOX_DEAD_LETTER_MAX_AGE_MS} (measured by the database
+ *   clock), or at the {@link OUTBOX_DEAD_LETTER_MAX_ATTEMPTS} hard cap so a
+ *   poison event cannot retry for a full day (P1-3, F13/F14).
  */
 export async function runOutboxRelayOnce(
   db: DatabaseHandle,
@@ -130,7 +136,8 @@ async function publishChunk(
   return globalTransaction(db, async (tx) => {
     const rows = await tx.execute<OutboxRow>(sql`
       select id, tenant_id, aggregate_type, aggregate_id, event_type, payload_version,
-             payload::text as payload, attempts, correlation_id, created_at
+             payload::text as payload, attempts, correlation_id, created_at,
+             (extract(epoch from (now() - created_at)) * 1000)::bigint as age_ms
       from outbox_events
       where (
         (status = 'pending' and next_attempt_at <= now())
@@ -166,8 +173,9 @@ async function publishChunk(
         const added = await queue.add(payload, { jobId });
         if (!added.accepted) {
           // Another relay/enqueue already owns this job id. Treat it as published
-          // (the work exists) instead of retrying forever.
-          workerMetrics.increment('outbox_publish_failures_total');
+          // (the work exists) instead of retrying forever; count duplicates
+          // separately so a redeploy is not reported as a publish failure (F11).
+          workerMetrics.increment('outbox_publish_duplicates_total');
         }
         await tx.execute(sql`
           update outbox_events
@@ -180,9 +188,14 @@ async function publishChunk(
         workerMetrics.increment('outbox_publish_failures_total');
         failed++;
         const attempts = ev.attempts + 1;
-        const ageMs = now.getTime() - new Date(ev.created_at).getTime();
+        const ageMs =
+          ev.age_ms === undefined || ev.age_ms === null
+            ? now.getTime() - new Date(ev.created_at).getTime()
+            : Number(ev.age_ms);
+        const hardCapReached = attempts >= OUTBOX_DEAD_LETTER_MAX_ATTEMPTS;
         const shouldDeadLetter =
-          attempts >= OUTBOX_DEAD_LETTER_MIN_ATTEMPTS && ageMs >= OUTBOX_DEAD_LETTER_MAX_AGE_MS;
+          hardCapReached ||
+          (attempts >= OUTBOX_DEAD_LETTER_MIN_ATTEMPTS && ageMs >= OUTBOX_DEAD_LETTER_MAX_AGE_MS);
 
         // DLQ/retry bookkeeping is best effort: a failed write must not roll
         // back events already published to Redis, and the event itself stays
@@ -242,6 +255,7 @@ async function publishChunk(
         if (bookkeepingApplied && shouldDeadLetter) {
           metrics.recordFinalFailure(queueName ?? 'generic');
           workerMetrics.increment('outbox_dead_letter_total');
+          if (hardCapReached) workerMetrics.increment('outbox_event_stuck_total');
           deadLettered++;
         }
       }
