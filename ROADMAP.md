@@ -12,10 +12,9 @@ project for an OSS release.
 
 - **Release `v0.2.0`.** Tag the hardening work, publish release notes and the
   SBOM/provenance artifacts, and add the aggregator check to branch protection.
-- **Web invitation acceptance.** Deliver invitations through the email adapter
-  and add the `/invitations/<token>` page and action in `apps/web`.
-- **UI localisation.** Extract the remaining Spanish UI strings into a message
-  catalog and add an English locale; the shell branding is already configurable.
+- **Finish UI localisation.** The shell, sign-in, invitation acceptance and
+  tenant 404 pages now use the `en`/`es` catalog; migrate the remaining domain
+  pages (dashboard body, branches, orders, inventory, files, members) next.
 - **Tenant settings.** Add per-tenant branding/locale/timezone storage and API
   on top of the existing feature flags, without hardcoding a vertical.
 
@@ -24,15 +23,26 @@ project for an OSS release.
 - **Extract core and reference modules.** Land the module split, move the
   Operations Hub sample and seed data into `examples/operations-hub/`, and update
   architecture documentation and imports.
-- **Implement the email adapter.** Add the adapter contract, a local/test
-  provider, tests for retries and redaction, and a configuration reference.
-- **Implement tenant settings.** Add the schema, API, defaults, validation, and
-  admin UI for the settings defined in the design, with negative isolation
-  tests.
 - **Release automation.** Adopt a tag-driven release process with changelog
   generation, supported-versions policy, SBOM generation, and build provenance.
 - **Documentation checks.** Run the documentation link checker in CI and add a
   language policy for English and Spanish content.
+- **Contract the legacy organization helpers.** After the rolling deploy that
+  introduced migration `0033`, drop the two `SECURITY DEFINER` organization
+  lookup helpers and remove their grants.
+
+## Recently completed
+
+- **Web invitation acceptance (2026-11-29).** Invitation emails link to the
+  organization subdomain, `/invitations/<token>` survives sign-in through a
+  short-lived return cookie, and the API distinguishes invalid tokens from
+  email mismatches.
+- **Shell i18n (2026-11-29).** English default with a Spanish locale, a
+  request-scoped resolver (cookie, `Accept-Language`, `DEFAULT_LOCALE`), and a
+  type-checked message catalog.
+- **Users RLS and invoker membership (2026-11-29).** Migration `0033` forces RLS
+  on `users`, moves the membership helper off `SECURITY DEFINER`, and propagates
+  `app.user_id` through the tenant context.
 
 ## Later
 

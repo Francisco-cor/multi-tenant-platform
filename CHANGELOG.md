@@ -26,6 +26,13 @@ Versions are release tags; the current package version is `0.1.0`.
   tag-driven release workflow with SBOM and provenance.
 - Configuration, extension and translation guides, a production environment
   template, and the consolidated 2026-11-28 deep audit.
+- Web invitation acceptance: `/invitations/<token>` renders on the tenant
+  subdomain, survives sign-in through a short-lived return cookie (dev login
+  and OIDC), confirms the membership through a server action, and reports
+  invalid versus mismatched-email invitations separately.
+- English/Spanish UI message catalog with a cookie, `Accept-Language` and
+  `DEFAULT_LOCALE` resolver; the signed-in shell, sign-in page, invitation page
+  and tenant 404 page now use it.
 
 ### Changed
 
@@ -33,6 +40,12 @@ Versions are release tags; the current package version is `0.1.0`.
   currency, and resolves repeated payment webhooks by `provider_ref` first.
 - The web BFF re-validates tenant hosts, enforces full-origin CSRF checks,
   constrains proxied content types and body size, and times out upstream calls.
+- Invitation emails now link to the organization subdomain, and
+  `POST /v1/members/invitations/:token/accept` returns `INVITATION_INVALID` or
+  `INVITATION_EMAIL_MISMATCH` instead of a generic `BAD_REQUEST`.
+- Tenant context propagates the authenticated principal as `app.user_id` for
+  every tenant-scoped transaction, so user-scoped RLS policies and audit
+  attribution see the caller.
 - Worker shutdown now releases owned leases and exits non-zero when the drain
   fails; failed maintenance windows retry under fresh deterministic ids.
 - Documentation is now English-canonical with a Spanish mirror; the historical
@@ -54,6 +67,14 @@ Versions are release tags; the current package version is `0.1.0`.
 - Developer login only works from loopback and a local public origin.
 - A session cookie is always CSRF-checked, even when a Bearer header is present.
 - Tenant headers injected by middleware are HMAC-signed and verified by the BFF.
+- `users` now has `FORCE ROW LEVEL SECURITY`: tenant connections read only their
+  own identity and active co-members, and only when the caller is an active
+  member of the tenant.
+- `platform_list_my_memberships()` is `SECURITY INVOKER` and no longer depends on
+  its owner bypassing RLS; the old argument-taking helper was removed.
+- The two organization lookup helpers remain `SECURITY DEFINER` only for rolling
+  deploy compatibility, with a pinned `search_path`, and are deprecated for the
+  next contract release.
 
 ## [0.1.0] - 2026-11-28
 

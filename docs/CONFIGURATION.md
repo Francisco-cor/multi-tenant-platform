@@ -58,8 +58,26 @@ The worker has additional production checks: it requires `PAYMENT_PROVIDER_API_K
 | `TRUST_PROXY_HOPS`       | Number of trusted proxy hops, from 1 to 10.                                                   | Unset                                          | Required when `TRUST_PROXY=1` unless `TRUST_PROXY_CIDRS` is set. Prefer exact hops over a blanket trust. |
 | `TRUST_PROXY_CIDRS`      | Comma-separated proxy CIDRs.                                                                  | Empty                                          | Alternative to `TRUST_PROXY_HOPS`; use the narrowest proxy ranges.                                       |
 | `TENANT_ALLOWLIST`       | Optional comma-separated tenant slugs for edge validation, read by the web app.               | Unset                                          | Optional. This is a routing aid, not an authorization boundary.                                          |
+| `DEFAULT_LOCALE`         | Default UI locale when the cookie and the browser preference do not match.                    | `en`                                           | Set it; it must be present in `SUPPORTED_LOCALES`.                                                       |
+| `SUPPORTED_LOCALES`      | Comma-separated UI locales compiled into the web app. Unknown values are ignored.             | `en,es`                                        | Keep `en`; add locales only when their catalog is compiled and tested.                                   |
 
 `WEB_ALLOWED_ORIGINS` accepts exact origins such as `https://app.example.com`, not paths or wildcard subdomains. The API's CORS configuration and the tenant/CSRF model assume the web origin and API origin are stable.
+
+### UI locales
+
+The web shell ships with English (`en`, canonical) and Spanish (`es`) catalogs in [`apps/web/lib/i18n.ts`](../apps/web/lib/i18n.ts). The locale resolves in this order:
+
+1. The `platform_locale` HttpOnly cookie, set by the language switch in the shell.
+2. The browser's `Accept-Language` header, including region variants such as `es-MX`.
+3. `DEFAULT_LOCALE`.
+
+`SUPPORTED_LOCALES` narrows the compiled set; an unknown or empty value falls back to every compiled locale rather than leaving the interface without messages. The root layout writes the resolved locale to `<html lang>`, and the signed-in shell, sign-in page, invitation page and tenant 404 page render from the catalog. Domain pages that are still Spanish-first are listed as remaining work in [`IMPLEMENTATION_PLAN_2026-11-28.md`](../IMPLEMENTATION_PLAN_2026-11-28.md); do not claim full UI parity before they are migrated.
+
+### Invitation links
+
+`POST /v1/members/invitations` emails a link built from `WEB_PUBLIC_URL` plus the organization subdomain, for example `https://acme.app.example.com/invitations/<token>`. `WEB_PUBLIC_URL` must be the base web origin, not a tenant host, so one deployment can serve every tenant. A tenant already encoded in `WEB_PUBLIC_URL` is kept as-is for single-tenant deployments.
+
+The invitation page at `/invitations/<token>` is public: it explains the sign-in requirement and keeps the token as the post-login return path. Sign-in through the dev route or OIDC returns to that path, and `POST /v1/members/invitations/:token/accept` re-checks the session email, the tenant host and the single-use token before creating the membership.
 
 ## Database and roles
 

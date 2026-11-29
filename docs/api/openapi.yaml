@@ -510,6 +510,7 @@ paths:
       tags: [Members]
       operationId: createInvitation
       summary: Invita a un miembro
+      description: El email incluye un enlace en el subdominio de la organización (`/invitations/<token>`), construido desde `WEB_PUBLIC_URL`.
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -543,7 +544,9 @@ paths:
       tags: [Members]
       operationId: acceptInvitation
       summary: Acepta una invitación
-      description: Requiere sesión y host de tenant; el email de la sesión debe coincidir con la invitación.
+      description: |
+        Requiere sesión y host de tenant; el email de la sesión debe coincidir con la invitación.
+        Un token desconocido, usado o caducado responde 400 `INVITATION_INVALID`; un email distinto responde 400 `INVITATION_EMAIL_MISMATCH`.
       security:
         - cookieAuth: []
         - bearerAuth: []

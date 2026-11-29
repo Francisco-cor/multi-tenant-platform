@@ -15,6 +15,23 @@ The project uses English as the canonical language for its public entry points a
 
 The goal is not to translate every file. The goal is that a reader who only reads English can understand the product, run it, configure it safely, and find an English summary of any operational procedure.
 
+## UI locales
+
+The product interface has its own small catalog, separate from the documentation corpus:
+
+- [`apps/web/lib/i18n.ts`](../apps/web/lib/i18n.ts) holds the `en` and `es` messages and the locale resolver. English is the source catalog; the Spanish object is typed as `Record<MessageKey, string>`, so a missing key fails `pnpm typecheck` before review.
+- [`apps/web/lib/locale.ts`](../apps/web/lib/locale.ts) resolves the request locale from the `platform_locale` cookie, then `Accept-Language`, then `DEFAULT_LOCALE`.
+- `SUPPORTED_LOCALES` controls which compiled locales the deployment offers. Unknown values are ignored and never produce a blank interface.
+
+The signed-in shell, sign-in page, invitation acceptance page and tenant 404 page read from this catalog. Domain pages (orders, inventory, files, members, dashboard body) remain Spanish-first and are tracked as remaining work; do not describe the UI as fully bilingual until they are migrated. When you migrate a page:
+
+1. Add keys to both catalogs in the same change; never leave the Spanish catalog without a value.
+2. Pass user data as interpolation variables (`{tenant}`, `{email}`), never concatenate translated fragments.
+3. Keep accessibility text (`aria-label`, skip links, error alerts) in the catalog too.
+4. Add or update a unit test in [`apps/web/lib/i18n.test.ts`](../apps/web/lib/i18n.test.ts) when you add a locale or a resolution rule.
+
+This catalog is not a translation of a document, so the staleness and header rules above do not apply to it. It follows the code review rules: both locales change together and the type checker enforces key parity.
+
 ## Adding a translation
 
 1. Open an issue or pull request that names the canonical document and the target language. Check that no existing translation is already in progress.

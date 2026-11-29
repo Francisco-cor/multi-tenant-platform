@@ -1,6 +1,6 @@
 # Tenant isolation — invariantes y evidencia
 
-- Estado: implementado y endurecido; última revisión 2026-11-13
+- Estado: implementado y endurecido; última revisión 2026-11-29
 - Alcance: API, worker, DB, cache, object storage y auditoría
 
 ## 1. Invariantes
@@ -18,8 +18,8 @@
 
 | Rol                | Uso                                                   | Aislamiento                                                                                      |
 | ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `platform_app`     | Requests tenant-scoped y stores de negocio            | RLS `FORCE`; `app.tenant_id`; sesiones user-bound                                                |
-| `platform_auth`    | Login, sesiones, usuarios, invitaciones, credenciales | Camino estrecho; no sirve negocio tenant                                                         |
+| `platform_app`     | Requests tenant-scoped y stores de negocio            | RLS `FORCE`; `app.tenant_id` + `app.user_id`; sesiones y `users` user-bound                      |
+| `platform_auth`    | Login, sesiones, usuarios, invitaciones, credenciales | Camino estrecho; no sirve negocio tenant; lee organizaciones por columnas para resolver el slug  |
 | `platform_worker`  | Relay global de outbox y jobs cross-tenant            | Sin `BYPASSRLS`: políticas globales explícitas, `NOINHERIT` y handlers tenant con `platform_app` |
 | `platform_auditor` | Lectura de auditoría cross-tenant                     | Solo `platform_audit_log`; no sirve requests                                                     |
 
@@ -40,6 +40,8 @@ Endurecimientos relevantes:
 - `0026_safe_tenant_policies.sql`: policies seguras ante GUC inválido.
 - `0027_least_privilege_cleanup.sql`: limpieza de privilegios.
 - `0028_restore_platform_audit_policies.sql`: restaura las policies de auditoría global tras la limpieza.
+- `0032_security_invariants.sql`: `NOINHERIT` del worker y limpieza de grants residuales.
+- `0033_users_rls_invoker_memberships.sql`: RLS `FORCE` en `users`, policy self/tenant, `platform_list_my_memberships()` como `SECURITY INVOKER` y resolución de organizaciones por `platform_auth`. Ver [ADR-012](../adr/ADR-012-users-rls-and-invoker-membership.md).
 
 ## 4. Prueba mínima de seguridad
 
@@ -48,7 +50,9 @@ Crear datos homónimos en dos tenants y ejecutar la misma lectura, modificación
 Evidencia:
 
 - `packages/db/src/isolation.integration.test.ts`: datos espejo A/B, filtro de repository y query directa bajo `platform_app`.
-- `packages/db/src/isolation.rls.test.ts`: RLS sin `app.tenant_id` devuelve cero filas.
+- `packages/db/src/isolation.rls.test.ts`: RLS sin `app.tenant_id` devuelve cero filas, `users` no filtra identidades de otro tenant y el helper de membresías funciona con el rol de credenciales.
+- `packages/db/src/security-invariants.integration.test.ts`: catálogo de RLS/policies de `users`, `SECURITY DEFINER` con `search_path` fijado y sin `EXECUTE` para `PUBLIC`.
+- `apps/api/src/persistent-identity.integration.test.ts`: contexto tenant, miembros y login con PostgreSQL real y las policies nuevas.
 - `packages/db/src/isolation.concurrent.test.ts`: pool concurrente sin contexto pegado.
 - `packages/db/src/fase13.migration.test.ts`: migraciones idempotentes y RLS `FORCE`.
 - `apps/api/src/fase13.isolation.test.ts`: aislamiento API A/B.

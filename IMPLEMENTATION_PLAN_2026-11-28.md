@@ -405,12 +405,12 @@ No ejecutados: E2E Playwright, builds de imágenes Docker, despliegue real, Stri
 
 ### Gaps que permanecen (explícitos)
 
-1. **i18n de UI**: el shell usa branding configurable pero los textos siguen en español; el README/guías son bilingües. No hay catálogo de mensajes por locale todavía.
+1. **i18n de UI**: el shell (layout, navegación, login, aceptación de invitaciones y 404 de tenant) usa un catálogo en/es con resolución por cookie, `Accept-Language` y `DEFAULT_LOCALE`. Las páginas de dominio siguen en español; ver `docs/TRANSLATIONS.md` y el ROADMAP.
 2. **Tenant settings**: no hay tabla/API de branding por tenant (locale, colores, logo). `APP_NAME` es global.
-3. **Invitaciones en web**: el email ya se envía con enlace `/invitations/<token>`, pero falta la página/acción de aceptación en `apps/web`.
+3. **Invitaciones en web (hecho 2026-11-29)**: el email enlaza al subdominio del tenant y `/invitations/<token>` completa la aceptación tras el login; el retorno sobrevive a dev-login y OIDC. La API distingue `INVITATION_INVALID` de `INVITATION_EMAIL_MISMATCH`.
 4. **Release de reserva ante pago fallido**: cubierto por expiración y endpoint explícito, no automático en el worker.
 5. **RLS histórica 0026–0028**: no se reescribieron migraciones aplicadas; se añadió 0032 y tests de catálogo. La ventana queda documentada en la auditoría.
-6. **Usuarios globales**: `users` sigue sin RLS y `platform_app` conserva SELECT column-scoped; cambiarlo requiere migrar el login a `tenant_users`/`platform_auth`. Documentado, no resuelto.
+6. **Usuarios globales (hecho 2026-11-29)**: `users` tiene RLS `FORCE` y `platform_list_my_memberships()` es `SECURITY INVOKER` (migración 0033, ADR-012). El código nuevo resuelve organizaciones con `platform_auth`; los dos helpers `SECURITY DEFINER` quedan deprecados para el próximo contract.
 7. **KMS/Vault, egress proxy, Stripe live, K8s/Terraform, backups automáticos, CDN/antivirus**: fuera de alcance, sin cambios.
 8. **Release `v0.2.0`**: el workflow existe, no se ha taggeado ni publicado.
 
@@ -422,3 +422,56 @@ git diff --stat a3b866f..HEAD
 ```
 
 Los commits están agrupados por fase y rama; los merges conservan el contexto de cada workstream.
+
+---
+
+## 13. Continuación 2026-11-29 — invitaciones web, i18n de shell y RLS de users
+
+### 13.1 Cambios entregados
+
+- **Aceptación web de invitaciones**: el email enlaza al subdominio del tenant
+  (`buildInvitationUrl`), `/invitations/<token>` es una ruta pública que
+  explica el login y conserva el retorno, y un server action consume la
+  invitación. El retorno sobrevive tanto a `dev-login` como a OIDC mediante una
+  cookie HttpOnly de 10 minutos; el redirect solo acepta rutas locales. La API
+  distingue `INVITATION_INVALID` de `INVITATION_EMAIL_MISMATCH`.
+- **i18n de shell**: catálogo tipado en/es en `apps/web/lib/i18n.ts`, resolución
+  por cookie `platform_locale`, `Accept-Language` y `DEFAULT_LOCALE`, selector
+  de idioma en shell/login/invitación, `<html lang>` correcto y metadata
+  localizada. Cubiertos shell, login, invitaciones y 404 de tenant.
+- **RLS de `users` y membresías sin definer**: migración `0033` con RLS `FORCE`,
+  policies por rol, `platform_list_my_memberships()` como `SECURITY INVOKER`,
+  eliminación del helper con argumento y deprecación de los dos helpers de
+  organización. El contexto tenant propaga `app.user_id` en todas las
+  transacciones y la resolución de organizaciones pasa por `platform_auth`.
+- **Documentación**: ADR-012, actualización de identidad/aislamiento, configuración
+  de locales, política de traducción de UI, auditoría (estado de remediación),
+  README/README.es, ROADMAP y CHANGELOG.
+
+### 13.2 Evidencia ejecutada
+
+| Gate                                                 | Resultado                                                   |
+| ---------------------------------------------------- | ----------------------------------------------------------- |
+| `pnpm typecheck`                                     | 11/11 paquetes OK                                           |
+| `pnpm lint`                                          | 11/11 OK                                                    |
+| `pnpm test:unit`                                     | 492 tests, 422 pasados, 0 fallos, 70 integraciones omitidas |
+| `pnpm --filter @platform/web test`                   | 68 tests, 0 fallos                                          |
+| `pnpm test:scripts`                                  | 18/18                                                       |
+| `pnpm openapi:check`                                 | 67 operaciones, hash actualizado                            |
+| `pnpm migrate:check`                                 | 42 migraciones, 0 warnings                                  |
+| `node scripts/check-docs-links.mjs`                  | 70 documentos, sin enlaces roto                             |
+| `pnpm format:check`                                  | OK                                                          |
+| `pnpm build`                                         | 11/11 tareas OK (API, worker, web/Next)                     |
+| DB suites con PostgreSQL 16 (`RUN_DB_INTEGRATION=1`) | 54 tests, 0 fallos, incluidos RLS de users y catálogo       |
+| API `persistent-identity.integration`                | 6/6 con PostgreSQL real                                     |
+| API invitaciones (unit)                              | 9 tests entre enlace, email y aceptación                    |
+
+No ejecutados: E2E Playwright, builds de imágenes Docker, OIDC/Stripe reales.
+
+### 13.3 Pendiente inmediato
+
+1. Migrar las páginas de dominio restantes al catálogo (hoy siguen en español).
+2. Tenant settings (locale/timezone/branding por tenant) sobre feature flags.
+3. Release de contract: eliminar los helpers `SECURITY DEFINER` de organización
+   una vez desplegado `0033`.
+4. Release `v0.2.0`: tag, notas y SBOM/provenance.
