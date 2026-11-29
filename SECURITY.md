@@ -1,16 +1,16 @@
 # Política de seguridad
 
 - Última revisión: 2026-11-13
-- Owner: `platform-security`
-- Contacto: GitHub Security Advisories o `security@platform.example` (placeholder; configurar GPG antes de publicar)
+- Owner: `@Francisco-cor`
+- Contacto: GitHub Security Advisories del repositorio. No hay dirección de email de seguridad publicada todavía; no uses issues públicos ni placeholders.
 
 No reportes vulnerabilidades mediante issues públicos ni incluyas secretos, tokens o datos reales en reportes.
 
 ## Reporte privado
 
-- Si el repo está en `github.com/Francisco-cor/multi-tenant-platform`, abre `Security → Report a vulnerability` (Advisory) o escribe a `security@platform.example`.
+- Si el repo está en `github.com/Francisco-cor/multi-tenant-platform`, abre `Security → Report a vulnerability` (Advisory). GitHub Security Advisories es el único canal privado; no hay email de seguridad publicado.
 - Incluye: `commit`, `endpoint`, reproducción sintética, impacto y mitigación sugerida. No adjuntes `DATABASE_URL`, `REDIS_URL`, `S3_SECRET` ni `OIDC_CLIENT_SECRET` reales; usa `***`.
-- SLA: acuse en 2 días laborables, evaluación en 7 días, parche crítico en 30 días. Si no hay respuesta, escala a `@platform-security` o `@platform-architecture` (`CODEOWNERS`).
+- SLA: acuse en 2 días laborables, evaluación en 7 días, parche crítico en 30 días. Si no hay respuesta en el plazo, deja un recordatorio en la misma advisory o contacta a `@Francisco-cor` desde su perfil de GitHub; no publiques detalles en un issue.
 
 ## Alcance
 
@@ -70,4 +70,5 @@ Ver `docs/security/exceptions.md`. No hay excepciones `CRITICAL` o `HIGH` acepta
 
 ## Contacto / DPO
 
-- `security@platform.example` (placeholder), `dpo@platform.example` (futuro). No usar issues públicos.
+- Vulnerabilidades y problemas de conducta: GitHub Security Advisories (`Security → Report a vulnerability`). No usar issues públicos.
+- No hay email de seguridad ni de DPO publicado todavía. Cuando exista, se documentará aquí y en `SUPPORT.md`; no se aceptan reportes por canales no publicados.

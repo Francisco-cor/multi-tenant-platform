@@ -1,4 +1,6 @@
-* @platform-maintainers
-/infra/ @platform-infrastructure
-/packages/db/ @platform-data
-/docs/adr/ @platform-architecture
+# Repository maintainer. See MAINTAINERS.md; add real users or organization
+# teams here once they exist. Do not reference placeholder team handles.
+* @Francisco-cor
+/infra/ @Francisco-cor
+/packages/db/ @Francisco-cor
+/docs/adr/ @Francisco-cor
