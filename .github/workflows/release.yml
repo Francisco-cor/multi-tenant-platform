@@ -1,0 +1,94 @@
+# Tag releases only (v*). Images are published to GHCR with the workflow's
+# GITHUB_TOKEN (`packages: write`), so no external registry credentials are
+# assumed. BuildKit attaches max-mode provenance and an SBOM to every image;
+# both are exported as workflow artifacts for audit.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api, web, worker]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "${GHCR_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Resolve image reference
+        id: image
+        run: |
+          set -euo pipefail
+          repository="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          echo "name=ghcr.io/${repository}/${{ matrix.service }}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build metadata (ISO-8601 timestamp)
+        id: build-meta
+        run: echo "date=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "${GITHUB_OUTPUT}"
+
+      - name: Build and push ${{ matrix.service }}
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: apps/${{ matrix.service }}/Dockerfile
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ github.ref_name }}
+            ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.title=platform-${{ matrix.service }}
+            org.opencontainers.image.description=Multi-tenant platform ${{ matrix.service }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ steps.build-meta.outputs.date }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          build-args: |
+            COMMIT_SHA=${{ github.sha }}
+            BUILD_DATE=${{ steps.build-meta.outputs.date }}
+          metadata-file: ${{ runner.temp }}/metadata-${{ matrix.service }}.json
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+      # buildx stores the SPDX SBOM as an OCI attestation; export it next to the
+      # build metadata so the release has inspectable evidence.
+      - name: Extract SBOM attestation
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect \
+            "${{ steps.image.outputs.name }}:${{ github.ref_name }}" \
+            --format '{{json .SBOM}}' > "sbom-${{ matrix.service }}.json"
+
+      - name: Upload release metadata and SBOM
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ matrix.service }}
+          path: |
+            ${{ runner.temp }}/metadata-${{ matrix.service }}.json
+            sbom-${{ matrix.service }}.json
+          retention-days: 90
+          if-no-files-found: error
