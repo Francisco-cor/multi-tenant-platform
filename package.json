@@ -2,6 +2,26 @@
   "name": "multi-tenant-platform",
   "version": "0.1.0",
   "private": true,
+  "description": "Multi-tenant SaaS platform reference architecture with tenant isolation, audit logging, webhooks, and replaceable infrastructure adapters.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Francisco-cor/multi-tenant-platform.git"
+  },
+  "homepage": "https://github.com/Francisco-cor/multi-tenant-platform#readme",
+  "bugs": {
+    "url": "https://github.com/Francisco-cor/multi-tenant-platform/issues"
+  },
+  "keywords": [
+    "multi-tenant",
+    "saas",
+    "platform",
+    "postgresql",
+    "row-level-security",
+    "typescript",
+    "fastify",
+    "nextjs"
+  ],
   "packageManager": "pnpm@11.18.0",
   "engines": {
     "node": ">=24 <25",
