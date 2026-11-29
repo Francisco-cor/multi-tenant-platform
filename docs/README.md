@@ -6,16 +6,29 @@
 
 ## Empezar aquí
 
-| Documento                                                                      | Para qué                                                                              |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| [`../README.md`](../README.md)                                                 | Visión general, quickstart y estado                                                   |
-| [`../README.es.md`](../README.es.md)                                           | Versión en español del README                                                         |
-| [`../IMPLEMENTATION_PLAN_2026-11-28.md`](../IMPLEMENTATION_PLAN_2026-11-28.md) | Alcance, fases y estado de la generalización                                          |
-| [`tour.md`](./tour.md)                                                         | Recorrido de producto y política de claims                                            |
-| [`audit/2026-11-13-hardening.md`](./audit/2026-11-13-hardening.md)             | Auditoría histórica, correcciones, evidencia y gaps abiertos                          |
-| [`audit/2026-11-28-deep-audit.md`](./audit/2026-11-28-deep-audit.md)             | Auditoría profunda 2026-11-28 (7 áreas)                                                 |
-| [`glossary.md`](./glossary.md)                                                 | Términos del dominio                                                                  |
-| [`domain-state-machines.md`](./domain-state-machines.md)                       | Estados de organización, membresía, orden y reserva                                   |
+| Documento                                                                      | Para qué                                                     |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| [`../README.md`](../README.md)                                                 | Visión general, quickstart y estado                          |
+| [`../README.es.md`](../README.es.md)                                           | Versión en español del README                                |
+| [`../IMPLEMENTATION_PLAN_2026-11-28.md`](../IMPLEMENTATION_PLAN_2026-11-28.md) | Alcance, fases y estado de la generalización                 |
+| [`tour.md`](./tour.md)                                                         | Recorrido de producto y política de claims                   |
+| [`audit/2026-11-13-hardening.md`](./audit/2026-11-13-hardening.md)             | Auditoría histórica, correcciones, evidencia y gaps abiertos |
+| [`audit/2026-11-28-deep-audit.md`](./audit/2026-11-28-deep-audit.md)           | Auditoría profunda 2026-11-28 (7 áreas)                      |
+| [`glossary.md`](./glossary.md)                                                 | Términos del dominio                                         |
+| [`domain-state-machines.md`](./domain-state-machines.md)                       | Estados de organización, membresía, orden y reserva          |
+
+## Guías generalistas
+
+Las guías generalistas son canónicas en inglés. Este índice conserva el resumen en español y enlaza la versión autoritativa.
+
+| Documento                                                  | Para qué                                                                                                       |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [`CONFIGURATION.md`](./CONFIGURATION.md)                   | Variables de entorno, defaults, requisitos de producción y comportamiento fail-closed (environment reference). |
+| [`EXTENDING.md`](./EXTENDING.md)                           | Núcleo vs módulos de referencia, puertos/adaptadores y cómo añadir un módulo (extension guide).                |
+| [`TRANSLATIONS.md`](./TRANSLATIONS.md)                     | Idioma canónico, espejo `README.es.md`, cómo traducir y reglas de staleness (language policy).                 |
+| [`../.env.production.example`](../.env.production.example) | Plantilla de entorno de producción con placeholders, sin secretos (production template).                       |
+
+Los runbooks y escenarios de fallo pueden seguir en español; al crear o cambiar uno, añade una frase de resumen en inglés a su entrada del índice. Ver [`TRANSLATIONS.md`](./TRANSLATIONS.md).
 
 ## Arquitectura
 
