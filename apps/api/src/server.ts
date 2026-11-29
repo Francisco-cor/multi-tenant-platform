@@ -12,7 +12,7 @@ import { createRateLimiter } from './rate-limit.js';
 import { PersistentIdentityStore } from './persistent-identity-store.js';
 
 const environment: Environment = loadEnvironment();
-const productionLike = isProductionLike(environment.NODE_ENV);
+const productionLike = isProductionLike(environment.SECURITY_PROFILE);
 
 await initTracing({
   serviceName: environment.OTEL_SERVICE_NAME,
@@ -86,6 +86,7 @@ const app = buildApp({
   cache,
   rateLimiter,
   persistentAdapters: Boolean(databaseUrl),
+  productionLike,
   oidcStateStore,
   oidcEmailVerified: productionLike ? 'require' : environment.OIDC_EMAIL_VERIFIED,
   oidc: {

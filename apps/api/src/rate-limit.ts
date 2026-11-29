@@ -31,6 +31,8 @@ export const RATE_LIMITS = {
     'POST /v1/files/presigned-upload': { windowMs: 60_000, max: 20, key: 'tenant' as const },
     'POST /v1/files/presign': { windowMs: 60_000, max: 20, key: 'tenant' as const },
     'POST /v1/webhooks/endpoints': { windowMs: 60_000, max: 20, key: 'tenant' as const },
+    'GET /v1/auth/login': { windowMs: 60_000, max: 30, key: 'ip' as const },
+    'GET /v1/auth/callback': { windowMs: 60_000, max: 30, key: 'ip' as const },
     'POST /v1/auth/dev-login': { windowMs: 60_000, max: 10, key: 'ip' as const },
   },
 } as const;

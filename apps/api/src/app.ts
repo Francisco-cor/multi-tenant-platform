@@ -389,6 +389,8 @@ interface TenantContext extends SessionAuth {
 
 interface AppOptions {
   store?: IdentityStore;
+  /** Explicit security posture; production-like enables Secure cookies/HSTS/CSRF. */
+  productionLike?: boolean;
   inventoryStore?: InventoryStore;
   fileStore?: FileStore;
   dlqStore?: DlqStore;
@@ -506,6 +508,27 @@ function safeEqual(left: string, right: string): boolean {
   const leftBytes = Buffer.from(left);
   const rightBytes = Buffer.from(right);
   return leftBytes.length === rightBytes.length && timingSafeEqual(leftBytes, rightBytes);
+}
+
+/** Developer login is a local convenience, never a remotely reachable bypass. */
+function isLoopbackAddress(value: string | undefined): boolean {
+  if (!value) return false;
+  return value === '127.0.0.1' || value === '::1' || value === '::ffff:127.0.0.1';
+}
+
+function isLocalHttpOrigin(value: string | undefined): boolean {
+  if (!value) return true;
+  try {
+    const host = new URL(value).hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host === '127.0.0.1' ||
+      host === '::1'
+    );
+  } catch {
+    return false;
+  }
 }
 
 function requestToken(request: FastifyRequest): string | null {
@@ -630,7 +653,8 @@ function membershipView(
 
 export function buildApp(options: AppOptions = {}): FastifyInstance {
   const productionLike =
-    process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging';
+    options.productionLike ??
+    (process.env.NODE_ENV === 'production' || process.env.NODE_ENV === 'staging');
   if (productionLike && !options.store && !process.env.DATABASE_URL) {
     throw new Error('database_required_in_production_like');
   }
@@ -1108,8 +1132,9 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     if (CSRF_EXEMPT_METHODS.has(request.method)) return;
     const cookies = parseCookieHeader(request.headers.cookie);
     if (!cookies[SESSION_COOKIE]) return;
-    const authorization = request.headers.authorization;
-    if (authorization?.startsWith('Bearer ') || requestApiKey(request)) return;
+    // A plain session cookie is always CSRF-checked, even if a Bearer header
+    // is also present. API keys are a separate M2M credential with no cookie.
+    if (requestApiKey(request) && !cookies[SESSION_COOKIE]) return;
 
     const origin = request.headers.origin;
     const secFetchSite = request.headers['sec-fetch-site'];
@@ -1469,7 +1494,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   });
   app.get('/v1/meta', async () => ({ ...metaResponse, apiVersion: API_VERSION }));
 
-  app.get('/v1/auth/login', async (_request, reply) => {
+  app.get('/v1/auth/login', async (loginRequest, reply) => {
+    await enforceEndpointRateLimit(loginRequest, reply, 'GET /v1/auth/login', loginRequest.ip);
     if (!oidc.issuer || !oidc.clientId) {
       throw new RequestProblem(503, 'DEPENDENCY_UNAVAILABLE', 'OIDC is not configured');
     }
@@ -1493,12 +1519,16 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   });
 
   app.get('/v1/auth/callback', async (request, reply) => {
+    await enforceEndpointRateLimit(request, reply, 'GET /v1/auth/callback', request.ip);
+    // Every exit clears the one-shot state cookie, including error paths.
+    reply.header('set-cookie', clearStateCookie(secureCookies, sessionCookieDomain));
     const query = parseOrThrow(CallbackQuerySchema, request.query);
     if (query.error || !query.code || !query.state) {
       throw new RequestProblem(400, 'BAD_REQUEST', 'OIDC callback was not completed');
     }
     const cookies = parseCookieHeader(request.headers.cookie);
-    if (cookies[OIDC_STATE_COOKIE] !== query.state) {
+    const cookieState = cookies[OIDC_STATE_COOKIE];
+    if (!cookieState || !safeEqual(cookieState, query.state)) {
       throw new RequestProblem(400, 'BAD_REQUEST', 'Invalid OIDC state');
     }
     const state = await stateStore.consume(query.state, {
@@ -1536,6 +1566,14 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.post('/v1/auth/dev-login', { bodyLimit: SMALL_BODY_LIMIT }, async (request, reply) => {
     if (!allowDevLogin) throw new RequestProblem(404, 'NOT_FOUND', 'Resource not found');
+    const remoteAddress = request.socket.remoteAddress;
+    if (!isLoopbackAddress(remoteAddress) || !isLocalHttpOrigin(process.env.WEB_PUBLIC_URL)) {
+      throw new RequestProblem(
+        403,
+        'FORBIDDEN',
+        'Developer login is only available from a local origin',
+      );
+    }
     await enforceEndpointRateLimit(request, reply, 'POST /v1/auth/dev-login', request.ip);
     const body = parseOrThrow(DevLoginSchema, request.body);
     const user = await store.getUser(body.userId);
