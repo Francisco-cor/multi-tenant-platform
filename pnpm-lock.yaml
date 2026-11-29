@@ -75,6 +75,9 @@ importers:
       '@platform/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@platform/notifications':
+        specifier: workspace:*
+        version: link:../../packages/notifications
       '@platform/observability':
         specifier: workspace:*
         version: link:../../packages/observability
@@ -217,6 +220,15 @@ importers:
 
   packages/domain:
     devDependencies:
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@24.13.3)(supports-color@7.2.0)(tsx@4.23.12)(yaml@2.9.0)
+
+  packages/notifications:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.13.3
+        version: 24.13.3
       vitest:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@24.13.3)(supports-color@7.2.0)(tsx@4.23.12)(yaml@2.9.0)
