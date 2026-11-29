@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { OUTBOX_CHUNK_SIZE, redriveDeadLetterEvents, runOutboxRelayOnce } from './outboxRelay.js';
+import {
+  buildOutboxDlqPayload,
+  OUTBOX_CHUNK_SIZE,
+  OUTBOX_DEAD_LETTER_MAX_ATTEMPTS,
+  redriveDeadLetterEvents,
+  runOutboxRelayOnce,
+} from './outboxRelay.js';
 import type { JobPayload, QueueAdapter, QueueFactory } from '../queues.js';
 import { createFakeDatabase } from '../testing/fakeDatabase.js';
+import { workerMetrics } from '../worker-metrics.js';
 
 const tenantId = '11111111-1111-4111-8111-111111111111';
 const aggregateId = '22222222-2222-2222-2222-222222222222';
@@ -74,6 +81,27 @@ function acceptingQueue(): {
   };
 }
 
+function duplicateQueue(): { factory: QueueFactory; added: JobPayload[] } {
+  const added: JobPayload[] = [];
+  const adapter: QueueAdapter = {
+    name: 'orders',
+    async add(payload, opts) {
+      added.push(payload);
+      return { jobId: opts?.jobId ?? 'x', accepted: false };
+    },
+    async remove() {
+      return false;
+    },
+    async close() {
+      return undefined;
+    },
+  };
+  return {
+    added,
+    factory: { getQueue: () => adapter, closeAll: async () => undefined },
+  };
+}
+
 function relayDatabase(rows: unknown[]) {
   let served = false;
   return createFakeDatabase(({ text }) => {
@@ -92,7 +120,8 @@ describe('outbox relay failure policy', () => {
     const fake = relayDatabase([
       event({
         attempts: 4,
-        created_at: new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString(),
+        created_at: now.toISOString(),
+        age_ms: 2 * 60 * 60 * 1000,
       }),
     ]);
     const queue = rejectingQueue();
@@ -109,12 +138,14 @@ describe('outbox relay failure policy', () => {
     expect(fake.queries.some((q) => q.includes('insert into dlq_jobs'))).toBe(false);
   });
 
-  it('dead-letters only after the age threshold and repeated attempts', async () => {
+  it('dead-letters after the DB-measured age threshold and repeated attempts (F14)', async () => {
     const now = new Date('2026-01-02T00:00:00.000Z');
     const fake = relayDatabase([
       event({
         attempts: 5,
-        created_at: new Date(now.getTime() - 25 * 60 * 60 * 1000).toISOString(),
+        created_at: now.toISOString(),
+        // The app clock says the event is brand new; the DB clock says 25h old.
+        age_ms: 25 * 60 * 60 * 1000,
       }),
     ]);
     const queue = rejectingQueue();
@@ -127,6 +158,42 @@ describe('outbox relay failure policy', () => {
     expect(result.deadLettered).toBe(1);
     expect(fake.queries.some((q) => q.includes("status = 'dead_letter'"))).toBe(true);
     expect(fake.queries.some((q) => q.includes('insert into dlq_jobs'))).toBe(true);
+  });
+
+  it('dead-letters at the hard attempt cap even when the event is younger than 24h (F13)', async () => {
+    workerMetrics.reset();
+    const now = new Date('2026-01-02T00:00:00.000Z');
+    const fake = relayDatabase([
+      event({
+        attempts: OUTBOX_DEAD_LETTER_MAX_ATTEMPTS - 1,
+        created_at: now.toISOString(),
+        age_ms: 60_000,
+      }),
+    ]);
+    const queue = rejectingQueue();
+
+    const result = await runOutboxRelayOnce(fake.handle, {
+      queueFactory: queue.factory,
+      now: () => now,
+    });
+
+    expect(result.failed).toBe(1);
+    expect(result.deadLettered).toBe(1);
+    expect(fake.queries.some((q) => q.includes("status = 'dead_letter'"))).toBe(true);
+    expect(workerMetrics.getCounter('outbox_event_stuck_total')).toBe(1);
+    expect(workerMetrics.getCounter('outbox_dead_letter_total')).toBe(1);
+  });
+
+  it('persists the real event payload when dead-lettering (F2)', () => {
+    const payload = buildOutboxDlqPayload(event({ payload: '{"orderId":"o-9"}' }));
+    expect(payload).toMatchObject({
+      tenantId,
+      aggregateId,
+      eventType: 'order.paid',
+      payload: { orderId: 'o-9' },
+    });
+    // A malformed payload is kept verbatim instead of making the DLQ write fail.
+    expect(buildOutboxDlqPayload(event({ payload: 'not-json' })).payload).toBe('not-json');
   });
 
   it('isolates a poison payload to its own row', async () => {
@@ -148,6 +215,52 @@ describe('outbox relay failure policy', () => {
     expect(queue.added).toHaveLength(1);
     expect(queue.added[0]?.eventId).toBe('good-event');
     expect(OUTBOX_CHUNK_SIZE).toBeGreaterThan(0);
+  });
+
+  it('counts duplicate publishes separately from failures (F11)', async () => {
+    workerMetrics.reset();
+    const fake = relayDatabase([event()]);
+    const queue = duplicateQueue();
+
+    const result = await runOutboxRelayOnce(fake.handle, {
+      queueFactory: queue.factory,
+      now: () => new Date('2026-01-02T00:00:00.000Z'),
+    });
+
+    expect(result.published).toBe(1);
+    expect(queue.added).toHaveLength(1);
+    expect(workerMetrics.getCounter('outbox_publish_duplicates_total')).toBe(1);
+    expect(workerMetrics.getCounter('outbox_publish_failures_total')).toBe(0);
+  });
+
+  it('catches a DLQ bookkeeping failure instead of rolling back the chunk (F1)', async () => {
+    const now = new Date('2026-01-02T00:00:00.000Z');
+    const fake = createFakeDatabase(({ text }) => {
+      if (text.includes('select') && text.includes('from outbox_events')) {
+        return [
+          event({
+            attempts: OUTBOX_DEAD_LETTER_MAX_ATTEMPTS - 1,
+            created_at: now.toISOString(),
+            age_ms: 0,
+          }),
+        ];
+      }
+      if (text.includes('insert into dlq_jobs')) throw new Error('dlq_write_failed');
+      return [];
+    });
+    const queue = rejectingQueue();
+
+    const result = await runOutboxRelayOnce(fake.handle, {
+      queueFactory: queue.factory,
+      now: () => now,
+    });
+
+    expect(result.failed).toBe(1);
+    expect(result.deadLettered).toBe(0);
+    expect(
+      fake.queries.some((q) => q.includes('rollback to savepoint outbox_bookkeeping')),
+    ).toBe(true);
+    expect(fake.queries.some((q) => q.includes("status = 'dead_letter'"))).toBe(false);
   });
 
   it('gives distinct events of the same aggregate and type distinct job ids (P2-3)', async () => {

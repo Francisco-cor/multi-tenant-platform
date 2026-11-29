@@ -12,6 +12,8 @@ import { workerMetrics } from '../worker-metrics.js';
 /** Outbox events are only dead-lettered once they are old *and* repeatedly failing. */
 export const OUTBOX_DEAD_LETTER_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const OUTBOX_DEAD_LETTER_MIN_ATTEMPTS = 5;
+/** Poison events are quarantined at this attempt count even when younger than the age rule. */
+export const OUTBOX_DEAD_LETTER_MAX_ATTEMPTS = 25;
 /** Rows published per transaction. Small enough to keep the row lock bounded. */
 export const OUTBOX_CHUNK_SIZE = 10;
 
@@ -20,6 +22,7 @@ export interface OutboxRelayOptions {
   queueFactory: QueueFactory;
   /** Max events resolved per run; work is chunked into small transactions. */
   chunkSize?: number | undefined;
+  /** App clock fallback; event age normally comes from the database (F14). */
   now?: (() => Date) | undefined;
 }
 
@@ -52,11 +55,40 @@ interface OutboxRow extends Record<string, unknown> {
   attempts: number;
   correlation_id: string | null;
   created_at: string;
+  /** Age in milliseconds computed by the database clock (F14). */
+  age_ms?: number | string | null;
 }
 
 function decodePayload(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   return JSON.parse(value);
+}
+
+/**
+ * The DLQ stores the job payload so an operator replay can reproduce the
+ * event. A malformed payload must not make the dead-letter write itself fail,
+ * so it falls back to the raw text (F2/F1).
+ */
+function decodePayloadForDlq(value: unknown): unknown {
+  if (value === null || value === undefined) return {};
+  try {
+    return decodePayload(value);
+  } catch {
+    return value;
+  }
+}
+
+export function buildOutboxDlqPayload(ev: OutboxRow): JobPayload {
+  return {
+    tenantId: ev.tenant_id,
+    aggregateId: ev.aggregate_id,
+    aggregateType: ev.aggregate_type,
+    eventType: ev.event_type,
+    eventId: ev.id,
+    payloadVersion: ev.payload_version,
+    ...(ev.correlation_id ? { correlationId: ev.correlation_id } : {}),
+    payload: decodePayloadForDlq(ev.payload),
+  };
 }
 
 /**
@@ -66,10 +98,11 @@ function decodePayload(value: unknown): unknown {
  *   slow/duplicated relay cannot publish the same event twice (P2-7).
  * - Payload decoding happens inside the per-event `try`, so one poison event is
  *   isolated instead of failing the whole batch.
- * - Failures retry with capped jittered backoff; an event is dead-lettered only
- *   when it is older than {@link OUTBOX_DEAD_LETTER_MAX_AGE_MS} and has at least
- *   {@link OUTBOX_DEAD_LETTER_MIN_ATTEMPTS} attempts (P1-3). A short Redis
- *   outage therefore never loses events.
+ * - Failures retry with capped jittered backoff; an event is dead-lettered once
+ *   it has at least {@link OUTBOX_DEAD_LETTER_MIN_ATTEMPTS} attempts and is
+ *   older than {@link OUTBOX_DEAD_LETTER_MAX_AGE_MS} (measured by the database
+ *   clock), or at the {@link OUTBOX_DEAD_LETTER_MAX_ATTEMPTS} hard cap so a
+ *   poison event cannot retry for a full day (P1-3, F13/F14).
  */
 export async function runOutboxRelayOnce(
   db: DatabaseHandle,
@@ -103,7 +136,8 @@ async function publishChunk(
   return globalTransaction(db, async (tx) => {
     const rows = await tx.execute<OutboxRow>(sql`
       select id, tenant_id, aggregate_type, aggregate_id, event_type, payload_version,
-             payload::text as payload, attempts, correlation_id, created_at
+             payload::text as payload, attempts, correlation_id, created_at,
+             (extract(epoch from (now() - created_at)) * 1000)::bigint as age_ms
       from outbox_events
       where (
         (status = 'pending' and next_attempt_at <= now())
@@ -139,8 +173,9 @@ async function publishChunk(
         const added = await queue.add(payload, { jobId });
         if (!added.accepted) {
           // Another relay/enqueue already owns this job id. Treat it as published
-          // (the work exists) instead of retrying forever.
-          workerMetrics.increment('outbox_publish_failures_total');
+          // (the work exists) instead of retrying forever; count duplicates
+          // separately so a redeploy is not reported as a publish failure (F11).
+          workerMetrics.increment('outbox_publish_duplicates_total');
         }
         await tx.execute(sql`
           update outbox_events
@@ -153,47 +188,75 @@ async function publishChunk(
         workerMetrics.increment('outbox_publish_failures_total');
         failed++;
         const attempts = ev.attempts + 1;
-        const ageMs = now.getTime() - new Date(ev.created_at).getTime();
+        const ageMs =
+          ev.age_ms === undefined || ev.age_ms === null
+            ? now.getTime() - new Date(ev.created_at).getTime()
+            : Number(ev.age_ms);
+        const hardCapReached = attempts >= OUTBOX_DEAD_LETTER_MAX_ATTEMPTS;
         const shouldDeadLetter =
-          attempts >= OUTBOX_DEAD_LETTER_MIN_ATTEMPTS && ageMs >= OUTBOX_DEAD_LETTER_MAX_AGE_MS;
-        if (shouldDeadLetter) {
-          const resolvedQueue = queueName ?? 'generic';
-          const payloadForDlq: JobPayload = {
-            tenantId: ev.tenant_id,
-            aggregateId: ev.aggregate_id,
-            aggregateType: ev.aggregate_type,
-            eventType: ev.event_type,
-            eventId: ev.id,
-            payloadVersion: ev.payload_version,
-            ...(ev.correlation_id ? { correlationId: ev.correlation_id } : {}),
-            payload: {},
-          };
-          await tx.execute(sql`
-            update outbox_events
-            set status = 'dead_letter', last_error = ${message}, attempts = ${attempts}, updated_at = now()
-            where id = ${ev.id}::uuid
-          `);
-          await tx.execute(sql`
-            insert into dlq_jobs (job_id, tenant_id, queue, payload, cause, attempts, correlation_id)
-            values (${jobId}, ${ev.tenant_id}::uuid, ${resolvedQueue}, ${JSON.stringify(payloadForDlq)}::jsonb, ${message}, ${attempts}, ${ev.correlation_id})
-            on conflict (job_id) where status='pending' do update
-            set cause=excluded.cause,
-                attempts=greatest(dlq_jobs.attempts, excluded.attempts),
-                correlation_id=coalesce(excluded.correlation_id, dlq_jobs.correlation_id),
-                updated_at=now()
-          `);
-          metrics.recordFinalFailure(resolvedQueue);
+          hardCapReached ||
+          (attempts >= OUTBOX_DEAD_LETTER_MIN_ATTEMPTS && ageMs >= OUTBOX_DEAD_LETTER_MAX_AGE_MS);
+
+        // DLQ/retry bookkeeping is best effort: a failed write must not roll
+        // back events already published to Redis, and the event itself stays
+        // retryable. The savepoint keeps the outer transaction usable (F1).
+        let bookkeepingApplied = false;
+        try {
+          await tx.execute(sql.raw('savepoint outbox_bookkeeping'));
+          if (shouldDeadLetter) {
+            const resolvedQueue = queueName ?? 'generic';
+            // Migration 0018's partial unique index keys only pending rows, so
+            // this arbiter matches it exactly and a replayed row never fails
+            // the insert. The update guard keeps a concurrent non-pending row
+            // untouched (F3).
+            await tx.execute(sql`
+              insert into dlq_jobs (job_id, tenant_id, queue, payload, cause, attempts, correlation_id)
+              values (${jobId}, ${ev.tenant_id}::uuid, ${resolvedQueue}, ${JSON.stringify(buildOutboxDlqPayload(ev))}::jsonb, ${message}, ${attempts}, ${ev.correlation_id})
+              on conflict (job_id) where status='pending' do update
+              set payload=excluded.payload,
+                  cause=excluded.cause,
+                  attempts=greatest(dlq_jobs.attempts, excluded.attempts),
+                  correlation_id=coalesce(excluded.correlation_id, dlq_jobs.correlation_id),
+                  updated_at=now()
+              where dlq_jobs.status='pending'
+            `);
+            await tx.execute(sql`
+              update outbox_events
+              set status = 'dead_letter', last_error = ${message}, attempts = ${attempts}, updated_at = now()
+              where id = ${ev.id}::uuid
+            `);
+          } else {
+            const nextDelay = nextAttemptDelayMs(ev.attempts, 1000, 60000, 0.2);
+            await tx.execute(sql`
+              update outbox_events
+              set status = 'pending', last_error = ${message}, attempts = ${attempts},
+                  next_attempt_at = now() + (${String(nextDelay)}::text || ' ms')::interval,
+                  updated_at = now()
+              where id = ${ev.id}::uuid
+            `);
+          }
+          bookkeepingApplied = true;
+        } catch (bookkeepingError) {
+          await tx
+            .execute(sql.raw('rollback to savepoint outbox_bookkeeping'))
+            .catch(() => undefined);
+          const bookkeepingMessage =
+            bookkeepingError instanceof Error ? bookkeepingError.message : String(bookkeepingError);
+          console.error(
+            JSON.stringify({
+              event: 'outbox_relay_bookkeeping_error',
+              eventId: ev.id,
+              deadLetter: shouldDeadLetter,
+              error: bookkeepingMessage,
+            }),
+          );
+        }
+
+        if (bookkeepingApplied && shouldDeadLetter) {
+          metrics.recordFinalFailure(queueName ?? 'generic');
           workerMetrics.increment('outbox_dead_letter_total');
+          if (hardCapReached) workerMetrics.increment('outbox_event_stuck_total');
           deadLettered++;
-        } else {
-          const nextDelay = nextAttemptDelayMs(ev.attempts, 1000, 60000, 0.2);
-          await tx.execute(sql`
-            update outbox_events
-            set status = 'pending', last_error = ${message}, attempts = ${attempts},
-                next_attempt_at = now() + (${String(nextDelay)}::text || ' ms')::interval,
-                updated_at = now()
-            where id = ${ev.id}::uuid
-          `);
         }
       }
     }
