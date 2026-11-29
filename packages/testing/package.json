@@ -14,7 +14,7 @@
   },
   "devDependencies": {
     "ioredis": "^5.11.1",
-    "postgres": "^3.4.9",
+    "postgres": "^4.1.1",
     "testcontainers": "^11.14.0",
     "vitest": "^3.2.4"
   }
