@@ -1,19 +1,21 @@
 # Documentación — índice
 
-- Última revisión: 2026-11-13
-- Owner: `platform-architecture` (contenido) + owners de servicio (runbooks)
-- Estado actual: `README.md` en la raíz y anexo 2026-11-13 de `IMPLEMENTATION_PLAN.md`
+- Última revisión: 2026-11-28
+- Owner: maintainers de plataforma (contenido) + owners de servicio (runbooks)
+- Estado actual: [`README.md`](../README.md) canónico en inglés, [`README.es.md`](../README.es.md) como espejo y [`IMPLEMENTATION_PLAN_2026-11-28.md`](../IMPLEMENTATION_PLAN_2026-11-28.md)
 
 ## Empezar aquí
 
-| Documento                                                          | Para qué                                             |
-| ------------------------------------------------------------------ | ---------------------------------------------------- |
-| [`../README.md`](../README.md)                                     | Visión, quickstart y tabla de estado por fase        |
-| [`../IMPLEMENTATION_PLAN.md`](../IMPLEMENTATION_PLAN.md)           | Plan histórico + anexo de reconciliación y evidencia |
-| [`audit/2026-11-13-hardening.md`](./audit/2026-11-13-hardening.md) | Auditoría, correcciones, evidencia y gaps abiertos   |
-| [`demo.md`](./demo.md)                                             | Guion de demo/entrevista y claims que no se hacen    |
-| [`glossary.md`](./glossary.md)                                     | Términos del dominio                                 |
-| [`domain-state-machines.md`](./domain-state-machines.md)           | Estados de organización, membresía, orden y reserva  |
+| Documento                                                                      | Para qué                                                                              |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| [`../README.md`](../README.md)                                                 | Visión general, quickstart y estado                                                   |
+| [`../README.es.md`](../README.es.md)                                           | Versión en español del README                                                         |
+| [`../IMPLEMENTATION_PLAN_2026-11-28.md`](../IMPLEMENTATION_PLAN_2026-11-28.md) | Alcance, fases y estado de la generalización                                          |
+| [`tour.md`](./tour.md)                                                         | Recorrido de producto y política de claims                                            |
+| [`audit/2026-11-13-hardening.md`](./audit/2026-11-13-hardening.md)             | Auditoría histórica, correcciones, evidencia y gaps abiertos                          |
+| [`audit/`](./audit/)                                                           | Auditorías; el informe profundo 2026-11-28 se publica como `2026-11-28-deep-audit.md` |
+| [`glossary.md`](./glossary.md)                                                 | Términos del dominio                                                                  |
+| [`domain-state-machines.md`](./domain-state-machines.md)                       | Estados de organización, membresía, orden y reserva                                   |
 
 ## Arquitectura
 
@@ -91,7 +93,7 @@
 ## Contrato API
 
 - [`api/README.md`](./api/README.md) — contrato, autenticación y gate de conformidad.
-- [`api/openapi.yaml`](./api/openapi.yaml) — especificación 3.1; las 65 operaciones implementadas están documentadas y verificadas contra la tabla real de rutas Fastify.
+- [`api/openapi.yaml`](./api/openapi.yaml) — especificación 3.1; las operaciones implementadas están documentadas y verificadas contra la tabla real de rutas Fastify.
 - `pnpm openapi:check` falla ante drift de rutas/métodos, seguridad incompleta o falta de `Idempotency-Key`; el hash es un recordatorio de cambio intencional.
 
 ## Verificación
