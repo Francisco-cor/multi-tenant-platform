@@ -21,6 +21,11 @@ const environmentSchemaBase = z.object({
     .default('app.localhost'),
   WEB_PUBLIC_URL: z.string().url().default('http://app.localhost:3000'),
   API_PUBLIC_URL: z.string().url().default('http://api.localhost:4000'),
+  APP_NAME: z.string().min(1).default('Platform'),
+  EMAIL_PROVIDER: z.enum(['noop', 'console', 'http']).default('noop'),
+  EMAIL_FROM: z.string().min(1).optional(),
+  EMAIL_HTTP_ENDPOINT: z.string().url().optional(),
+  EMAIL_HTTP_TOKEN: z.string().min(1).optional(),
   WEB_ALLOWED_ORIGINS: z
     .string()
     .optional()
