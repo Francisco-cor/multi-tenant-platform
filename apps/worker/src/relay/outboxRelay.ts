@@ -60,6 +60,33 @@ function decodePayload(value: unknown): unknown {
 }
 
 /**
+ * The DLQ stores the job payload so an operator replay can reproduce the
+ * event. A malformed payload must not make the dead-letter write itself fail,
+ * so it falls back to the raw text (F2/F1).
+ */
+function decodePayloadForDlq(value: unknown): unknown {
+  if (value === null || value === undefined) return {};
+  try {
+    return decodePayload(value);
+  } catch {
+    return value;
+  }
+}
+
+export function buildOutboxDlqPayload(ev: OutboxRow): JobPayload {
+  return {
+    tenantId: ev.tenant_id,
+    aggregateId: ev.aggregate_id,
+    aggregateType: ev.aggregate_type,
+    eventType: ev.event_type,
+    eventId: ev.id,
+    payloadVersion: ev.payload_version,
+    ...(ev.correlation_id ? { correlationId: ev.correlation_id } : {}),
+    payload: decodePayloadForDlq(ev.payload),
+  };
+}
+
+/**
  * Poll `outbox_events` and publish to BullMQ.
  *
  * - One small chunk per transaction, published while the rows are locked, so a
@@ -156,44 +183,66 @@ async function publishChunk(
         const ageMs = now.getTime() - new Date(ev.created_at).getTime();
         const shouldDeadLetter =
           attempts >= OUTBOX_DEAD_LETTER_MIN_ATTEMPTS && ageMs >= OUTBOX_DEAD_LETTER_MAX_AGE_MS;
-        if (shouldDeadLetter) {
-          const resolvedQueue = queueName ?? 'generic';
-          const payloadForDlq: JobPayload = {
-            tenantId: ev.tenant_id,
-            aggregateId: ev.aggregate_id,
-            aggregateType: ev.aggregate_type,
-            eventType: ev.event_type,
-            eventId: ev.id,
-            payloadVersion: ev.payload_version,
-            ...(ev.correlation_id ? { correlationId: ev.correlation_id } : {}),
-            payload: {},
-          };
-          await tx.execute(sql`
-            update outbox_events
-            set status = 'dead_letter', last_error = ${message}, attempts = ${attempts}, updated_at = now()
-            where id = ${ev.id}::uuid
-          `);
-          await tx.execute(sql`
-            insert into dlq_jobs (job_id, tenant_id, queue, payload, cause, attempts, correlation_id)
-            values (${jobId}, ${ev.tenant_id}::uuid, ${resolvedQueue}, ${JSON.stringify(payloadForDlq)}::jsonb, ${message}, ${attempts}, ${ev.correlation_id})
-            on conflict (job_id) where status='pending' do update
-            set cause=excluded.cause,
-                attempts=greatest(dlq_jobs.attempts, excluded.attempts),
-                correlation_id=coalesce(excluded.correlation_id, dlq_jobs.correlation_id),
-                updated_at=now()
-          `);
-          metrics.recordFinalFailure(resolvedQueue);
+
+        // DLQ/retry bookkeeping is best effort: a failed write must not roll
+        // back events already published to Redis, and the event itself stays
+        // retryable. The savepoint keeps the outer transaction usable (F1).
+        let bookkeepingApplied = false;
+        try {
+          await tx.execute(sql.raw('savepoint outbox_bookkeeping'));
+          if (shouldDeadLetter) {
+            const resolvedQueue = queueName ?? 'generic';
+            // Migration 0018's partial unique index keys only pending rows, so
+            // this arbiter matches it exactly and a replayed row never fails
+            // the insert. The update guard keeps a concurrent non-pending row
+            // untouched (F3).
+            await tx.execute(sql`
+              insert into dlq_jobs (job_id, tenant_id, queue, payload, cause, attempts, correlation_id)
+              values (${jobId}, ${ev.tenant_id}::uuid, ${resolvedQueue}, ${JSON.stringify(buildOutboxDlqPayload(ev))}::jsonb, ${message}, ${attempts}, ${ev.correlation_id})
+              on conflict (job_id) where status='pending' do update
+              set payload=excluded.payload,
+                  cause=excluded.cause,
+                  attempts=greatest(dlq_jobs.attempts, excluded.attempts),
+                  correlation_id=coalesce(excluded.correlation_id, dlq_jobs.correlation_id),
+                  updated_at=now()
+              where dlq_jobs.status='pending'
+            `);
+            await tx.execute(sql`
+              update outbox_events
+              set status = 'dead_letter', last_error = ${message}, attempts = ${attempts}, updated_at = now()
+              where id = ${ev.id}::uuid
+            `);
+          } else {
+            const nextDelay = nextAttemptDelayMs(ev.attempts, 1000, 60000, 0.2);
+            await tx.execute(sql`
+              update outbox_events
+              set status = 'pending', last_error = ${message}, attempts = ${attempts},
+                  next_attempt_at = now() + (${String(nextDelay)}::text || ' ms')::interval,
+                  updated_at = now()
+              where id = ${ev.id}::uuid
+            `);
+          }
+          bookkeepingApplied = true;
+        } catch (bookkeepingError) {
+          await tx
+            .execute(sql.raw('rollback to savepoint outbox_bookkeeping'))
+            .catch(() => undefined);
+          const bookkeepingMessage =
+            bookkeepingError instanceof Error ? bookkeepingError.message : String(bookkeepingError);
+          console.error(
+            JSON.stringify({
+              event: 'outbox_relay_bookkeeping_error',
+              eventId: ev.id,
+              deadLetter: shouldDeadLetter,
+              error: bookkeepingMessage,
+            }),
+          );
+        }
+
+        if (bookkeepingApplied && shouldDeadLetter) {
+          metrics.recordFinalFailure(queueName ?? 'generic');
           workerMetrics.increment('outbox_dead_letter_total');
           deadLettered++;
-        } else {
-          const nextDelay = nextAttemptDelayMs(ev.attempts, 1000, 60000, 0.2);
-          await tx.execute(sql`
-            update outbox_events
-            set status = 'pending', last_error = ${message}, attempts = ${attempts},
-                next_attempt_at = now() + (${String(nextDelay)}::text || ' ms')::interval,
-                updated_at = now()
-            where id = ${ev.id}::uuid
-          `);
         }
       }
     }
