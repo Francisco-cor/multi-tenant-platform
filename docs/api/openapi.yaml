@@ -2539,7 +2539,39 @@ components:
         amountCents: { type: integer, minimum: 1, maximum: 100000000 }
         currency:
           type: string
-          enum: [AED, ARS, AUD, BRL, CAD, CHF, CLP, CNY, COP, CZK, DKK, EUR, GBP, HKD, HUF, ILS, INR, JPY, KRW, MXN, NOK, NZD, PEN, PLN, SAR, SEK, SGD, TRY, USD, ZAR]
+          enum:
+            [
+              AED,
+              ARS,
+              AUD,
+              BRL,
+              CAD,
+              CHF,
+              CLP,
+              CNY,
+              COP,
+              CZK,
+              DKK,
+              EUR,
+              GBP,
+              HKD,
+              HUF,
+              ILS,
+              INR,
+              JPY,
+              KRW,
+              MXN,
+              NOK,
+              NZD,
+              PEN,
+              PLN,
+              SAR,
+              SEK,
+              SGD,
+              TRY,
+              USD,
+              ZAR,
+            ]
           default: USD
           description: ISO-4217 en mayúsculas; se normaliza desde minúsculas.
         paymentMethodId: { type: string, minLength: 3, maxLength: 128 }

@@ -4,11 +4,7 @@
  */
 
 export function brandInitials(appName: string): string {
-  const parts = appName
-    .trim()
-    .split(/\s+/u)
-    .filter(Boolean)
-    .slice(0, 2);
+  const parts = appName.trim().split(/\s+/u).filter(Boolean).slice(0, 2);
   if (parts.length === 0) return 'AP';
   return parts
     .map((part) => part.charAt(0).toUpperCase())

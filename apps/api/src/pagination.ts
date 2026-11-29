@@ -30,10 +30,7 @@ export function decodePageCursor(raw: string | undefined): PageCursor | null {
 }
 
 /** True when `row` belongs after `cursor` in `created_at DESC, id DESC` order. */
-export function isAfterCursor(
-  row: { createdAt: number; id: string },
-  cursor: PageCursor,
-): boolean {
+export function isAfterCursor(row: { createdAt: number; id: string }, cursor: PageCursor): boolean {
   if (row.createdAt !== cursor.createdAt) return row.createdAt < cursor.createdAt;
   return row.id < cursor.id;
 }

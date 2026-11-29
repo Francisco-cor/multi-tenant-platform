@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  signTenantProof,
-  tenantProofPayload,
-  verifyTenantProof,
-} from './tenant-proof';
+import { signTenantProof, tenantProofPayload, verifyTenantProof } from './tenant-proof';
 
 describe('tenant proof', () => {
   const secret = 'test-tenant-proof-secret-value';

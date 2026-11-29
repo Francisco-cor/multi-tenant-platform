@@ -368,8 +368,11 @@ export const workerEnvironmentSchema = z
 
 export type WorkerEnvironment = z.infer<typeof workerEnvironmentSchema>;
 
-function deriveSecurityProfile(source: NodeJS.ProcessEnv): 'development' | 'staging' | 'production' {
-  if (source.SECURITY_PROFILE) return source.SECURITY_PROFILE as 'development' | 'staging' | 'production';
+function deriveSecurityProfile(
+  source: NodeJS.ProcessEnv,
+): 'development' | 'staging' | 'production' {
+  if (source.SECURITY_PROFILE)
+    return source.SECURITY_PROFILE as 'development' | 'staging' | 'production';
   if (source.NODE_ENV === 'development' || source.NODE_ENV === 'test') return 'development';
   if (source.NODE_ENV === 'staging') return 'staging';
   // Unset or unknown NODE_ENV: fail closed as production.
@@ -381,7 +384,10 @@ export function loadEnvironment(source: NodeJS.ProcessEnv = process.env): Enviro
 }
 
 export function loadWorkerEnvironment(source: NodeJS.ProcessEnv = process.env): WorkerEnvironment {
-  return workerEnvironmentSchema.parse({ ...source, SECURITY_PROFILE: deriveSecurityProfile(source) });
+  return workerEnvironmentSchema.parse({
+    ...source,
+    SECURITY_PROFILE: deriveSecurityProfile(source),
+  });
 }
 
 function decodeWebhookSecretKey(keyMaterial: string): Buffer {

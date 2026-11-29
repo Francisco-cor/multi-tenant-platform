@@ -3,11 +3,7 @@ import { sql, writeOutboxEvent } from '@platform/db';
 import { createDatabase, withTenantTransaction, type DatabaseHandle } from '@platform/db';
 import { canTransition, paymentProviderKey } from '@platform/domain';
 import type { StoreTenantContext } from './identity-store.js';
-import {
-  decodePageCursor,
-  encodePageCursor,
-  isAfterCursor,
-} from './pagination.js';
+import { decodePageCursor, encodePageCursor, isAfterCursor } from './pagination.js';
 
 export interface OrderRecord {
   id: string;
@@ -976,9 +972,7 @@ export class PersistentPaymentStore implements PaymentStore {
       }));
       const last = items[items.length - 1];
       const nextCursor =
-        hasMore && last
-          ? encodePageCursor({ createdAt: last.createdAt, id: last.id })
-          : null;
+        hasMore && last ? encodePageCursor({ createdAt: last.createdAt, id: last.id }) : null;
       return { items, nextCursor };
     });
   }

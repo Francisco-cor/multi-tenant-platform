@@ -528,10 +528,7 @@ function isLocalHttpOrigin(value: string | undefined): boolean {
   try {
     const host = new URL(value).hostname.toLowerCase();
     return (
-      host === 'localhost' ||
-      host.endsWith('.localhost') ||
-      host === '127.0.0.1' ||
-      host === '::1'
+      host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '::1'
     );
   } catch {
     return false;
@@ -2470,12 +2467,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.get('/v1/orders/:id/payments', async (request, reply) => {
     const context = await requireTenantContext(request);
     await enforceTenantRateLimit(request, reply, context);
-    await enforceEndpointRateLimit(
-      request,
-      reply,
-      'GET /v1/orders/:id/payments',
-      context.tenantId,
-    );
+    await enforceEndpointRateLimit(request, reply, 'GET /v1/orders/:id/payments', context.tenantId);
     requirePermission(context, 'orders:read');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'Order id required');

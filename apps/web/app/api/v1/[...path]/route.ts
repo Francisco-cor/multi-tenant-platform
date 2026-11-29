@@ -1,10 +1,5 @@
 import { NextResponse } from 'next/server';
-import {
-  apiBaseUrl,
-  internalTenantSecret,
-  tenantAllowlist,
-  tenantBaseDomain,
-} from '@/lib/config';
+import { apiBaseUrl, internalTenantSecret, tenantAllowlist, tenantBaseDomain } from '@/lib/config';
 import { verifyTenantProof } from '@/lib/tenant-proof';
 import { apiTransport } from '@/lib/api-transport';
 import { isSameOriginRequest } from '@/lib/request';
@@ -58,10 +53,7 @@ function logUpstreamFailure(entry: Record<string, unknown>): void {
   console.error(JSON.stringify({ level: 'error', event: 'bff_upstream_failure', ...entry }));
 }
 
-async function readBodyWithLimit(
-  request: Request,
-  limit: number,
-): Promise<Uint8Array | null> {
+async function readBodyWithLimit(request: Request, limit: number): Promise<Uint8Array | null> {
   if (!request.body) return new Uint8Array();
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -187,7 +179,11 @@ async function proxy(
       errorCode === 'EAI_AGAIN' ||
       errorCode === 'EHOSTUNREACH';
     const status = timedOut ? 504 : unavailable ? 503 : 502;
-    const code = timedOut ? 'UPSTREAM_TIMEOUT' : unavailable ? 'UPSTREAM_UNAVAILABLE' : 'UPSTREAM_ERROR';
+    const code = timedOut
+      ? 'UPSTREAM_TIMEOUT'
+      : unavailable
+        ? 'UPSTREAM_UNAVAILABLE'
+        : 'UPSTREAM_ERROR';
     logUpstreamFailure({
       requestId,
       tenant: tenant.tenant.slug,

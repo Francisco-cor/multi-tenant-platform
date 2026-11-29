@@ -8,14 +8,14 @@
 
 Ejecutado en `main` limpio, con dependencias instaladas:
 
-| Gate                    | Resultado                                                       |
-| ----------------------- | --------------------------------------------------------------- |
-| `pnpm typecheck`        | 10/10 paquetes OK                                               |
-| `pnpm test:unit`        | 443 tests, 382 pasados, 0 fallos, 61 integraciones omitidas     |
-| `pnpm test:scripts`     | 18/18                                                           |
-| `pnpm openapi:check`    | 65 operaciones; spec y tabla de rutas coinciden                 |
-| `node scripts/check-docs-links.mjs` | 64 documentos, sin enlaces roto                     |
-| `pnpm migrate:check`    | 39 migraciones, 0 warnings                                      |
+| Gate                                | Resultado                                                   |
+| ----------------------------------- | ----------------------------------------------------------- |
+| `pnpm typecheck`                    | 10/10 paquetes OK                                           |
+| `pnpm test:unit`                    | 443 tests, 382 pasados, 0 fallos, 61 integraciones omitidas |
+| `pnpm test:scripts`                 | 18/18                                                       |
+| `pnpm openapi:check`                | 65 operaciones; spec y tabla de rutas coinciden             |
+| `node scripts/check-docs-links.mjs` | 64 documentos, sin enlaces roto                             |
+| `pnpm migrate:check`                | 39 migraciones, 0 warnings                                  |
 
 No se ejecutaron integración real (PostgreSQL/Redis/S3), Docker ni E2E en esta sesión; esos gates viven en CI y se declaran como no ejecutados.
 
@@ -37,20 +37,20 @@ No se ejecutaron integración real (PostgreSQL/Redis/S3), Docker ni E2E en esta 
 
 ### 3.2 Hallazgos consolidados (prioridad de ejecución)
 
-| ID | Sev | Hallazgo | Evidencia |
-| --- | --- | --- | --- |
-| N-01 | P1 | Las órdenes no reservan, consumen ni liberan inventario; `inventory_reservations.order_id` nunca se escribe | `apps/api/src/app.ts:2145-2235`, `inventory-store.ts:440` |
-| N-02 | P1 | `POST /v1/inventory/reserve` no es idempotente; un reintento duplica stock/movimientos | `app.ts:2050-2107`, `inventory-store.ts:403-477` |
-| F2 | P1 | La DLQ del outbox guarda `payload: {}`; el replay no puede reproducir el evento | `apps/worker/src/relay/outboxRelay.ts:161-170` |
-| F1 | P1 | Un error de bookkeeping dentro del `catch` revierte el chunk después de publicar en Redis | `outboxRelay.ts:151-198` |
-| F4 | P1 | El scheduler solo deduplica por `jobId`; un job fallido bloquea su ventana para siempre | `apps/worker/src/scheduler.ts:66-77` |
-| F6 | P1 | Un proceso muerto deja el lease de dedupe 5 min; el retry recibe `JobInProgressError` sin contrato | `apps/worker/src/dedup.ts:169-182` |
-| AUTH-01 | P1 | La postura de seguridad depende de `NODE_ENV`; valores ausentes/raros degradan cookies, CSRF, HSTS y OIDC | `app.ts:623-624,697-703,763-769,1112` |
-| WEB-01/02 | P1* | El BFF confía en `x-tenant-host`/`x-tenant-slug`; en loopback o si se salta el middleware, el cliente elige tenant | `apps/web/middleware.ts:89-96`, `app/api/v1/[...path]/route.ts:37-54` |
-| D-01/02 | P1 | Alertmanager sin targets y reglas sin `up`/`absent()`: el fallo del worker congela gauges y no alerta | `infra/prometheus/prometheus.yml:47-51`, `alerts.yml:124-152` |
-| D-03/04 | P1 | Sin backup/PITR; scrape de API sin token mientras una regla asume que hay auth | `prometheus.yml:14-20`, `alerts.yml:168` |
-| R-01..R-08 | P1/P2 | Migraciones 0026/0027 borran políticas y dejan ventanas deny-all; `users` sin RLS; `platform_auth` sobre-privilegiado; `SECURITY DEFINER` depende del owner | `packages/db/migrations/schema/0024..0028` |
-| OSS-01..05 | P1 | Identidad de vertical/entrevista, metadatos de licencia incompletos, contactos placeholder y ausencia de gobernanza | `README.md:3`, `docs/demo.md:1`, `package.json:3-4`, `SECURITY.md:5` |
+| ID         | Sev   | Hallazgo                                                                                                                                                    | Evidencia                                                             |
+| ---------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| N-01       | P1    | Las órdenes no reservan, consumen ni liberan inventario; `inventory_reservations.order_id` nunca se escribe                                                 | `apps/api/src/app.ts:2145-2235`, `inventory-store.ts:440`             |
+| N-02       | P1    | `POST /v1/inventory/reserve` no es idempotente; un reintento duplica stock/movimientos                                                                      | `app.ts:2050-2107`, `inventory-store.ts:403-477`                      |
+| F2         | P1    | La DLQ del outbox guarda `payload: {}`; el replay no puede reproducir el evento                                                                             | `apps/worker/src/relay/outboxRelay.ts:161-170`                        |
+| F1         | P1    | Un error de bookkeeping dentro del `catch` revierte el chunk después de publicar en Redis                                                                   | `outboxRelay.ts:151-198`                                              |
+| F4         | P1    | El scheduler solo deduplica por `jobId`; un job fallido bloquea su ventana para siempre                                                                     | `apps/worker/src/scheduler.ts:66-77`                                  |
+| F6         | P1    | Un proceso muerto deja el lease de dedupe 5 min; el retry recibe `JobInProgressError` sin contrato                                                          | `apps/worker/src/dedup.ts:169-182`                                    |
+| AUTH-01    | P1    | La postura de seguridad depende de `NODE_ENV`; valores ausentes/raros degradan cookies, CSRF, HSTS y OIDC                                                   | `app.ts:623-624,697-703,763-769,1112`                                 |
+| WEB-01/02  | P1*   | El BFF confía en `x-tenant-host`/`x-tenant-slug`; en loopback o si se salta el middleware, el cliente elige tenant                                          | `apps/web/middleware.ts:89-96`, `app/api/v1/[...path]/route.ts:37-54` |
+| D-01/02    | P1    | Alertmanager sin targets y reglas sin `up`/`absent()`: el fallo del worker congela gauges y no alerta                                                       | `infra/prometheus/prometheus.yml:47-51`, `alerts.yml:124-152`         |
+| D-03/04    | P1    | Sin backup/PITR; scrape de API sin token mientras una regla asume que hay auth                                                                              | `prometheus.yml:14-20`, `alerts.yml:168`                              |
+| R-01..R-08 | P1/P2 | Migraciones 0026/0027 borran políticas y dejan ventanas deny-all; `users` sin RLS; `platform_auth` sobre-privilegiado; `SECURITY DEFINER` depende del owner | `packages/db/migrations/schema/0024..0028`                            |
+| OSS-01..05 | P1    | Identidad de vertical/entrevista, metadatos de licencia incompletos, contactos placeholder y ausencia de gobernanza                                         | `README.md:3`, `docs/demo.md:1`, `package.json:3-4`, `SECURITY.md:5`  |
 
 Otros P2/P3 relevantes: paginación ausente en órdenes/reservas (N-05); idempotencia ligada a tenant y no a actor (N-04); moneda sin validar (N-06); UUIDs no validados producen 500 (N-03); webhooks resueltos con `OR` (N-12); `/v1/auth/login` sin rate limit (AUTH-03); CSRF no ligado a sesión (AUTH-04); BFF sin timeout/límite de body (WEB-05/06/07); scheduler/shutdown (F5/F7/F10); métricas con IP cruda (D-05); forks que pasan checks por skip (D-06); sin release/SBOM (D-07); docs y claims desactualizados (OSS-11).
 
@@ -189,15 +189,15 @@ Aceptación: `docs-links`, `format:check`, `lint`, CI config válida; un lector 
 
 ## 6. Estrategia de ramas y paralelismo
 
-| Rama | Archivos propietaria | Puede correr en paralelo con |
-| --- | --- | --- |
-| `fix/api-integrity` | `apps/api/src/app.ts`, stores, `docs/api/openapi.yaml`, tests de API | worker, web, docs |
-| `fix/worker-reliability` | `apps/worker/**`, runbooks de worker | API, web, docs |
-| `fix/web-bff` | `apps/web/**` | API, worker, docs |
-| `fix/auth-hardening` | `app.ts` (auth), `packages/config` | worker, docs (no web) |
-| `fix/db-invariants` | `packages/db/**`, migraciones | web, docs |
-| `feat/generalist` | `packages/config`, `packages/notifications`, `apps/web`, `app.ts` (settings) | docs |
-| `chore/oss-packaging` | README/docs/.github/infra/package.json | todos |
+| Rama                     | Archivos propietaria                                                         | Puede correr en paralelo con |
+| ------------------------ | ---------------------------------------------------------------------------- | ---------------------------- |
+| `fix/api-integrity`      | `apps/api/src/app.ts`, stores, `docs/api/openapi.yaml`, tests de API         | worker, web, docs            |
+| `fix/worker-reliability` | `apps/worker/**`, runbooks de worker                                         | API, web, docs               |
+| `fix/web-bff`            | `apps/web/**`                                                                | API, worker, docs            |
+| `fix/auth-hardening`     | `app.ts` (auth), `packages/config`                                           | worker, docs (no web)        |
+| `fix/db-invariants`      | `packages/db/**`, migraciones                                                | web, docs                    |
+| `feat/generalist`        | `packages/config`, `packages/notifications`, `apps/web`, `app.ts` (settings) | docs                         |
+| `chore/oss-packaging`    | README/docs/.github/infra/package.json                                       | todos                        |
 
 Reglas:
 
@@ -344,14 +344,14 @@ En esta sesión no se declaran verdes los gates que requieren Docker/PostgreSQL/
 
 ## 9. Riesgos y mitigaciones
 
-| Riesgo | Mitigación |
-| --- | --- |
-| Refactor de `app.ts` rompe rutas o contrato | Cambios incrementales; `openapi:check` y `contract.test.ts` en cada commit; no mover handlers en la misma fase que fixes |
-| Migraciones nuevas rompen despliegues existentes | Solo migraciones expand; nada de reescribir 0024-0030; tests de catálogo y restore drill documentado |
-| Paralelismo pisa archivos | Worktrees + tabla de propiedad; auth/settings secuenciales tras API |
-| Subagentes con contexto limitado | Tareas estrechas, presupuesto de lecturas, informes en `.agent-audit/`, revisión y gates del lead |
-| Cambios de seguridad rompen tests existentes | Tests negativos nuevos y actualización explícita de expectativas; justificar en el commit |
-| Generalización percibida como "pérdida" del vertical | Mantener módulos de referencia y docs de Operations Hub; no borrar funcionalidad |
+| Riesgo                                               | Mitigación                                                                                                               |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Refactor de `app.ts` rompe rutas o contrato          | Cambios incrementales; `openapi:check` y `contract.test.ts` en cada commit; no mover handlers en la misma fase que fixes |
+| Migraciones nuevas rompen despliegues existentes     | Solo migraciones expand; nada de reescribir 0024-0030; tests de catálogo y restore drill documentado                     |
+| Paralelismo pisa archivos                            | Worktrees + tabla de propiedad; auth/settings secuenciales tras API                                                      |
+| Subagentes con contexto limitado                     | Tareas estrechas, presupuesto de lecturas, informes en `.agent-audit/`, revisión y gates del lead                        |
+| Cambios de seguridad rompen tests existentes         | Tests negativos nuevos y actualización explícita de expectativas; justificar en el commit                                |
+| Generalización percibida como "pérdida" del vertical | Mantener módulos de referencia y docs de Operations Hub; no borrar funcionalidad                                         |
 
 ## 10. Fuera de alcance (documentado, no silencioso)
 

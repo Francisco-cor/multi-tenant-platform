@@ -57,9 +57,7 @@ describe('isSameOrigin', () => {
   });
 
   it('rejects hosts outside the configured base domain', () => {
-    expect(
-      check({ origin: 'https://evil.example.net', host: 'evil.example.net' }),
-    ).toBe(false);
+    expect(check({ origin: 'https://evil.example.net', host: 'evil.example.net' })).toBe(false);
   });
 
   it('enforces the tenant allowlist', () => {

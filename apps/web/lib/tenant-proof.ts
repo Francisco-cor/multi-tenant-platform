@@ -41,11 +41,7 @@ export function tenantProofPayload(slug: string, host: string): string {
   return `${slug}|${host}`;
 }
 
-export async function signTenantProof(
-  secret: string,
-  slug: string,
-  host: string,
-): Promise<string> {
+export async function signTenantProof(secret: string, slug: string, host: string): Promise<string> {
   const key = await importKey(secret);
   const signature = await globalThis.crypto.subtle.sign(
     'HMAC',

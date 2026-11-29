@@ -257,9 +257,9 @@ describe('outbox relay failure policy', () => {
 
     expect(result.failed).toBe(1);
     expect(result.deadLettered).toBe(0);
-    expect(
-      fake.queries.some((q) => q.includes('rollback to savepoint outbox_bookkeeping')),
-    ).toBe(true);
+    expect(fake.queries.some((q) => q.includes('rollback to savepoint outbox_bookkeeping'))).toBe(
+      true,
+    );
     expect(fake.queries.some((q) => q.includes("status = 'dead_letter'"))).toBe(false);
   });
 

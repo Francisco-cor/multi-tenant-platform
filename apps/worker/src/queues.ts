@@ -30,13 +30,7 @@ export interface QueueAddResult {
 }
 
 /** State of an existing job, used by the maintenance scheduler to replace failures. */
-export type QueueJobState =
-  | 'waiting'
-  | 'active'
-  | 'delayed'
-  | 'completed'
-  | 'failed'
-  | 'unknown';
+export type QueueJobState = 'waiting' | 'active' | 'delayed' | 'completed' | 'failed' | 'unknown';
 
 export interface QueueJobSnapshot {
   state: QueueJobState;

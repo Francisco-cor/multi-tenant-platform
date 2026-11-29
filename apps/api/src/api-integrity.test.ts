@@ -17,10 +17,7 @@ async function loginAs(app: ReturnType<typeof buildApp>, userId: string): Promis
 }
 
 /** Alice belongs to two organizations, so the session must select acme first. */
-async function loginAsAcme(
-  app: ReturnType<typeof buildApp>,
-  userId: string,
-): Promise<string> {
+async function loginAsAcme(app: ReturnType<typeof buildApp>, userId: string): Promise<string> {
   const cookie = await loginAs(app, userId);
   const switched = await app.inject({
     method: 'POST',

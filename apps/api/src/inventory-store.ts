@@ -7,11 +7,7 @@ import {
   type DatabaseHandle,
 } from '@platform/db';
 import type { StoreTenantContext } from './identity-store.js';
-import {
-  decodePageCursor,
-  encodePageCursor,
-  isAfterCursor,
-} from './pagination.js';
+import { decodePageCursor, encodePageCursor, isAfterCursor } from './pagination.js';
 
 export interface ProductRecord {
   [key: string]: unknown;
@@ -74,13 +70,22 @@ export interface InventoryStore {
     context: StoreTenantContext,
     opts?: { limit?: number; cursor?: string },
   ): Promise<{ items: ReservationRecord[]; nextCursor: string | null }>;
-  getReservation(context: StoreTenantContext, reservationId: string): Promise<ReservationRecord | null>;
+  getReservation(
+    context: StoreTenantContext,
+    reservationId: string,
+  ): Promise<ReservationRecord | null>;
   /** Link an active reservation to an order; throws `reservation_invalid` when it cannot. */
   linkOrder(context: StoreTenantContext, reservationId: string, orderId: string): Promise<void>;
   /** Release an active reservation and return its stock. */
-  releaseReservation(context: StoreTenantContext, reservationId: string): Promise<ReservationRecord>;
+  releaseReservation(
+    context: StoreTenantContext,
+    reservationId: string,
+  ): Promise<ReservationRecord>;
   /** Consume an active reservation after a successful payment. */
-  consumeReservation(context: StoreTenantContext, reservationId: string): Promise<ReservationRecord>;
+  consumeReservation(
+    context: StoreTenantContext,
+    reservationId: string,
+  ): Promise<ReservationRecord>;
   listStock(
     context: StoreTenantContext,
     branchId: string,
@@ -192,7 +197,9 @@ export class InMemoryInventoryStore implements InventoryStore {
       .sort((a, b) =>
         a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt - a.createdAt,
       );
-    const afterCursor = cursor ? all.filter((reservation) => isAfterCursor(reservation, cursor)) : all;
+    const afterCursor = cursor
+      ? all.filter((reservation) => isAfterCursor(reservation, cursor))
+      : all;
     const items = afterCursor.slice(0, limit);
     const last = items[items.length - 1];
     const nextCursor =
@@ -463,9 +470,7 @@ export class PersistentInventoryStore implements InventoryStore {
       const items = (hasMore ? rows.slice(0, limit) : rows) as unknown as ReservationRecord[];
       const last = items[items.length - 1];
       const nextCursor =
-        hasMore && last
-          ? encodePageCursor({ createdAt: last.createdAt, id: last.id })
-          : null;
+        hasMore && last ? encodePageCursor({ createdAt: last.createdAt, id: last.id }) : null;
       return { items, nextCursor };
     });
   }
@@ -590,7 +595,6 @@ export class PersistentInventoryStore implements InventoryStore {
       };
     });
   }
-
 
   async getReservation(
     context: StoreTenantContext,

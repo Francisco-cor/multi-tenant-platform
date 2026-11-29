@@ -48,16 +48,6 @@ function maintenanceJobId(task: MaintenanceTask, window: number, generation: num
   return generation === 0 ? base : `${base}-r${generation}`;
 }
 
-function retryGeneration(
-  task: MaintenanceTask,
-  window: number,
-  jobId: string,
-): number {
-  const suffix = jobId.slice(`maintenance-${task}-${window}`.length);
-  const match = /^-r(\d+)$/u.exec(suffix);
-  return match ? Number(match[1]) : 0;
-}
-
 /**
  * Enqueues one deterministic BullMQ job per maintenance task and time window.
  * The job id is shared by all worker replicas, so the queue is the distributed
