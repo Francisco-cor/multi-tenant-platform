@@ -73,6 +73,12 @@ The web shell ships with English (`en`, canonical) and Spanish (`es`) catalogs i
 
 `SUPPORTED_LOCALES` narrows the compiled set; an unknown or empty value falls back to every compiled locale rather than leaving the interface without messages. The root layout writes the resolved locale to `<html lang>`, and the signed-in shell, sign-in page, invitation page, tenant 404 and every signed-in page render from the catalog. Number and date formatting follows the same locale.
 
+### Per-tenant settings
+
+Locale, timezone and branding are data, not environment variables. Each organization has one optional row in `tenant_settings`; when it is missing the API returns the platform defaults (`en`, `UTC`, no branding). Owner and admin edit them at `/settings` or through `PATCH /v1/settings`; every other role with `organization:read` can read them.
+
+The `locale` value is validated as `xx`/`xx-YY` and the UI currently offers `en` and `es`. The stored locale and branding are not applied to the shell yet: the interface still resolves its language from `platform_locale`, `Accept-Language` and `DEFAULT_LOCALE`. Applying tenant values is tracked in the roadmap.
+
 ### Invitation links
 
 `POST /v1/members/invitations` emails a link built from `WEB_PUBLIC_URL` plus the organization subdomain, for example `https://acme.app.example.com/invitations/<token>`. `WEB_PUBLIC_URL` must be the base web origin, not a tenant host, so one deployment can serve every tenant. A tenant already encoded in `WEB_PUBLIC_URL` is kept as-is for single-tenant deployments.

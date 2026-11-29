@@ -12,8 +12,6 @@ project for an OSS release.
 
 - **Release `v0.2.0`.** Tag the hardening work, publish release notes and the
   SBOM/provenance artifacts, and add the aggregator check to branch protection.
-- **Tenant settings.** Add per-tenant branding/locale/timezone storage and API
-  on top of the existing feature flags, without hardcoding a vertical.
 
 ## Next
 
@@ -24,12 +22,18 @@ project for an OSS release.
   generation, supported-versions policy, SBOM generation, and build provenance.
 - **Documentation checks.** Run the documentation link checker in CI and add a
   language policy for English and Spanish content.
+- **Apply tenant settings to the shell.** Use the stored display name, primary
+  colour and locale as the tenant default, with an explicit precedence against
+  the language cookie, and cover it with E2E.
 - **Contract the legacy organization helpers.** After the rolling deploy that
   introduced migration `0033`, drop the two `SECURITY DEFINER` organization
   lookup helpers and remove their grants.
 
 ## Recently completed
 
+- **Tenant settings (2026-11-29).** `tenant_settings` stores locale, timezone
+  and branding per tenant with RLS and audit; `GET/PATCH /v1/settings` and the
+  `/settings` admin page expose it, with read-only access for non-updaters.
 - **UI localisation (2026-11-29).** Every signed-in page, status badge, loading
   state and error boundary now renders from the `en`/`es` catalog, with number
   and date formatting driven by the request locale.

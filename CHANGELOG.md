@@ -29,6 +29,9 @@ Versions are release tags; the current package version is `0.1.0`.
 - `CITATION.cff` with software citation metadata, and a `docs/internal/`
   section for the historical implementation plan so the public root stays
   product-facing.
+- Per-tenant settings (`tenant_settings`, `GET/PATCH /v1/settings`, `/settings`)
+  for locale, timezone, display name, primary colour and logo URL, with RLS,
+  validation, audit and read-only access for roles without `organization:update`.
 - Web invitation acceptance: `/invitations/<token>` renders on the tenant
   subdomain, survives sign-in through a short-lived return cookie (dev login
   and OIDC), confirms the membership through a server action, and reports

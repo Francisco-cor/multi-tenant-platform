@@ -22,16 +22,16 @@ El código es TypeScript en todo el stack y se ejecuta en local con Docker Compo
 
 ### Núcleo
 
-| Módulo               | Qué aporta                                                                                                   |
-| -------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Identidad y sesiones | Login OIDC con state, nonce y PKCE; state de un solo uso; cookies de sesión; `dev-login` solo para tests     |
-| Tenants y membresías | Organizaciones, membresías, invitaciones con aceptación web, subdominios por tenant y cambio de organización |
-| RBAC                 | Comprobación de permisos en la API, matriz de roles y permisos, y roles owner/admin/member/auditor           |
-| RLS en PostgreSQL    | Transacciones con `app.tenant_id`, `FORCE ROW LEVEL SECURITY` y roles de base de datos separados             |
-| Auditoría            | Log de auditoría append-only por tenant y log de plataforma para eventos sin tenant                          |
-| Outbox y workers     | Outbox transaccional, relay con `SKIP LOCKED`, workers BullMQ, dedupe, leases y cola de mensajes muertos     |
-| Archivos             | Upload y download presignados en S3, paso de finalize, comprobaciones de tenant y recolección de basura      |
-| Webhooks             | Firmas HMAC, dedupe de entrada, entregas, replay y guarda SSRF para egreso                                   |
+| Módulo               | Qué aporta                                                                                                                       |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Identidad y sesiones | Login OIDC con state, nonce y PKCE; state de un solo uso; cookies de sesión; `dev-login` solo para tests                         |
+| Tenants y membresías | Organizaciones, membresías, invitaciones con aceptación web, ajustes por tenant, subdominios por tenant y cambio de organización |
+| RBAC                 | Comprobación de permisos en la API, matriz de roles y permisos, y roles owner/admin/member/auditor                               |
+| RLS en PostgreSQL    | Transacciones con `app.tenant_id`, `FORCE ROW LEVEL SECURITY` y roles de base de datos separados                                 |
+| Auditoría            | Log de auditoría append-only por tenant y log de plataforma para eventos sin tenant                                              |
+| Outbox y workers     | Outbox transaccional, relay con `SKIP LOCKED`, workers BullMQ, dedupe, leases y cola de mensajes muertos                         |
+| Archivos             | Upload y download presignados en S3, paso de finalize, comprobaciones de tenant y recolección de basura                          |
+| Webhooks             | Firmas HMAC, dedupe de entrada, entregas, replay y guarda SSRF para egreso                                                       |
 
 La infraestructura de apoyo incluye caché y rate limit con Redis, circuit breakers, trazas OpenTelemetry, métricas Prometheus y dashboards Grafana.
 
@@ -149,6 +149,7 @@ Es una arquitectura de referencia en desarrollo activo, no una versión de produ
 
 - Los flujos del núcleo están implementados y cubiertos por tests unitarios y de integración: aislamiento por tenant, RBAC, invitaciones, auditoría, outbox, archivos, webhooks y observabilidad.
 - El shell web, el login, la aceptación de invitaciones, la página 404 de tenant y todas las páginas autenticadas (panel, sucursales, pedidos, inventario, archivos y miembros) se renderizan desde un catálogo de mensajes inglés/español (`DEFAULT_LOCALE`, `SUPPORTED_LOCALES`). Los emails de invitación enlazan al subdominio de la organización y `/invitations/<token>` completa la aceptación tras el login.
+- Los ajustes por tenant guardan idioma, zona horaria y branding por organización y se editan en `/settings`. El shell todavía no aplica el tema ni el locale guardados; esa precedencia está en el roadmap.
 - Los módulos de dominio de referencia son parciales. Orders no captura líneas ni precios; el checkout puede vincular una reserva de inventario activa (`reservationId`) y el worker la consume al pagar, pero la liberación automática ante un pago fallido depende de la expiración (15 minutos) o del endpoint explícito de release. El adaptador Stripe tiene tests unitarios, pero no se ha probado contra la API real de Stripe.
 - Los gaps de producción son explícitos: no hay integración con KMS o Vault, ni proxy de egreso, ni manifiestos de Kubernetes o Terraform, ni backup automático o point-in-time recovery, ni CDN o antivirus para archivos.
 - El endpoint `/metrics` de la API comprueba `METRICS_TOKEN`. Si el token está configurado, una petición sin un Bearer válido recibe `403`; un proceso production-like sin token responde `503`. La autenticación por token no sustituye la restricción de red: mantén el endpoint en una red privada o detrás de un proxy con allowlist.

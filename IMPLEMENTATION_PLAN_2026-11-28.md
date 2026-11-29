@@ -480,3 +480,55 @@ No ejecutados: OIDC/Stripe reales y despliegue real. Los builds de imágenes Doc
 2. Release de contract: eliminar los helpers `SECURITY DEFINER` de organización
    una vez desplegado `0033`.
 3. Release `v0.2.0`: tag, notas y SBOM/provenance.
+
+---
+
+## 14. Tenant settings — 2026-11-29
+
+### 14.1 Entregado
+
+- Migración `0034`: tabla `tenant_settings` (locale, timezone, display_name,
+  primary_color, logo_url, trazabilidad), RLS `FORCE`, policy por tenant y
+  trigger de `updated_at`. La ausencia de fila significa defaults (`en`, `UTC`,
+  sin branding).
+- Store persistente e in-memory (`tenant-settings-store.ts`) con `get`/`put`;
+  el API lo cablea también cuando `persistentAdapters` está activo.
+- `GET /v1/settings` (`organization:read`) y `PATCH /v1/settings`
+  (`organization:update`), validación Zod de locale/timezone IANA/color/URL
+  http(s), patch parcial con `null` para limpiar y auditoría
+  `tenant_settings.updated`.
+- Página `/settings` con formulario para owner/admin y vista de solo lectura
+  para el resto; enlace de navegación solo con `organization:update`.
+- Tests: store in-memory, rutas en memoria (defaults, patch parcial, limpieza,
+  auditoría, `403`, validaciones), integración persistente con PostgreSQL, RLS
+  cruzada en `isolation.rls.test.ts` y E2E de edición/lectura.
+- OpenAPI 3.1 (`TenantSettings`, `TenantSettingsUpdateRequest`), ADR-013,
+  roadmap, changelog, README bilingüe y referencia de configuración.
+
+### 14.2 Evidencia ejecutada
+
+| Gate                                                | Resultado                                                   |
+| --------------------------------------------------- | ----------------------------------------------------------- |
+| `pnpm typecheck`                                    | 11/11 paquetes OK                                           |
+| `pnpm lint`                                         | 11/11 OK                                                    |
+| `pnpm test:unit`                                    | 499 tests, 427 pasados, 0 fallos, 72 integraciones omitidas |
+| `pnpm --filter @platform/web test`                  | 68 tests, 0 fallos                                          |
+| `pnpm test:e2e`                                     | 19/19, incluidos ajustes owner/reader                       |
+| `pnpm test:scripts`                                 | 18/18                                                       |
+| `pnpm openapi:check`                                | 69 operaciones, hash actualizado                            |
+| `pnpm migrate:check`                                | 43 migraciones, 0 warnings                                  |
+| `node scripts/check-docs-links.mjs`                 | 72 documentos, sin enlaces roto                             |
+| `pnpm format:check`                                 | OK                                                          |
+| `pnpm build`                                        | 11/11 tareas OK                                             |
+| DB suites (`RUN_DB_INTEGRATION=1`, PostgreSQL 16)   | 55 tests, 0 fallos                                          |
+| API persistente + settings (`RUN_DB_INTEGRATION=1`) | 7 tests, 0 fallos                                           |
+
+### 14.3 Límites y siguiente paso
+
+1. El shell todavía no aplica `displayName`, `primaryColor` ni el locale del
+   tenant: la precedencia frente a `platform_locale`/`Accept-Language` y el
+   theming requieren una decisión de producto y un E2E propio.
+2. La edición es last-write-wins; si se necesita concurrencia optimista se
+   añadirá ETag/`updatedAt` condicional.
+3. Quedan el contract de los helpers `SECURITY DEFINER` (0033) y el release
+   `v0.2.0` con tag, notas y SBOM/provenance.

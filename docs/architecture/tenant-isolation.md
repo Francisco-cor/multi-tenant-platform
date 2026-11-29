@@ -42,6 +42,7 @@ Endurecimientos relevantes:
 - `0028_restore_platform_audit_policies.sql`: restaura las policies de auditoría global tras la limpieza.
 - `0032_security_invariants.sql`: `NOINHERIT` del worker y limpieza de grants residuales.
 - `0033_users_rls_invoker_memberships.sql`: RLS `FORCE` en `users`, policy self/tenant, `platform_list_my_memberships()` como `SECURITY INVOKER` y resolución de organizaciones por `platform_auth`. Ver [ADR-012](../adr/ADR-012-users-rls-and-invoker-membership.md).
+- `0034_tenant_settings.sql`: `tenant_settings` con RLS `FORCE`, una fila por organización y `organization:read`/`organization:update` para leer/editar. Ver [ADR-013](../adr/ADR-013-tenant-settings.md).
 
 ## 4. Prueba mínima de seguridad
 

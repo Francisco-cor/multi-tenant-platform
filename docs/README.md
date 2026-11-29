@@ -42,20 +42,21 @@ Los runbooks y escenarios de fallo pueden seguir en español; al crear o cambiar
 
 ## ADRs
 
-| ADR                                                                                                    | Decisión                                 |
-| ------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
-| [`adr/ADR-001-architecture.md`](./adr/ADR-001-architecture.md)                                         | Monorepo y fronteras                     |
-| [`adr/ADR-002-tenant-isolation.md`](./adr/ADR-002-tenant-isolation.md)                                 | Repository + RLS + roles                 |
-| [`adr/ADR-003-orm-and-migrations.md`](./adr/ADR-003-orm-and-migrations.md)                             | Drizzle y SQL explícito                  |
-| [`adr/ADR-004-transactional-outbox.md`](./adr/ADR-004-transactional-outbox.md)                         | Outbox, relay, dedupe y DLQ              |
-| [`adr/ADR-005-payment-saga.md`](./adr/ADR-005-payment-saga.md)                                         | Saga de pagos e incertidumbre            |
-| [`adr/ADR-006-inventory-concurrency.md`](./adr/ADR-006-inventory-concurrency.md)                       | Reserva temporal y decremento atómico    |
-| [`adr/ADR-007-files.md`](./adr/ADR-007-files.md)                                                       | Archivos S3 presigned                    |
-| [`adr/ADR-008-webhooks.md`](./adr/ADR-008-webhooks.md)                                                 | HMAC, dedupe, retries y automatizaciones |
-| [`adr/ADR-009-deploy-migrations.md`](./adr/ADR-009-deploy-migrations.md)                               | Expand-contract y migraciones por clase  |
-| [`adr/ADR-010-cache-rate-limit.md`](./adr/ADR-010-cache-rate-limit.md)                                 | Cache, rate limit y breakers             |
-| [`adr/ADR-011-order-inventory-saga.md`](./adr/ADR-011-order-inventory-saga.md)                         | Vínculo orden↔reserva y transiciones     |
-| [`adr/ADR-012-users-rls-and-invoker-membership.md`](./adr/ADR-012-users-rls-and-invoker-membership.md) | RLS en `users` y membresías sin definer  |
+| ADR                                                                                                    | Decisión                                        |
+| ------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| [`adr/ADR-001-architecture.md`](./adr/ADR-001-architecture.md)                                         | Monorepo y fronteras                            |
+| [`adr/ADR-002-tenant-isolation.md`](./adr/ADR-002-tenant-isolation.md)                                 | Repository + RLS + roles                        |
+| [`adr/ADR-003-orm-and-migrations.md`](./adr/ADR-003-orm-and-migrations.md)                             | Drizzle y SQL explícito                         |
+| [`adr/ADR-004-transactional-outbox.md`](./adr/ADR-004-transactional-outbox.md)                         | Outbox, relay, dedupe y DLQ                     |
+| [`adr/ADR-005-payment-saga.md`](./adr/ADR-005-payment-saga.md)                                         | Saga de pagos e incertidumbre                   |
+| [`adr/ADR-006-inventory-concurrency.md`](./adr/ADR-006-inventory-concurrency.md)                       | Reserva temporal y decremento atómico           |
+| [`adr/ADR-007-files.md`](./adr/ADR-007-files.md)                                                       | Archivos S3 presigned                           |
+| [`adr/ADR-008-webhooks.md`](./adr/ADR-008-webhooks.md)                                                 | HMAC, dedupe, retries y automatizaciones        |
+| [`adr/ADR-009-deploy-migrations.md`](./adr/ADR-009-deploy-migrations.md)                               | Expand-contract y migraciones por clase         |
+| [`adr/ADR-010-cache-rate-limit.md`](./adr/ADR-010-cache-rate-limit.md)                                 | Cache, rate limit y breakers                    |
+| [`adr/ADR-011-order-inventory-saga.md`](./adr/ADR-011-order-inventory-saga.md)                         | Vínculo orden↔reserva y transiciones            |
+| [`adr/ADR-012-users-rls-and-invoker-membership.md`](./adr/ADR-012-users-rls-and-invoker-membership.md) | RLS en `users` y membresías sin definer         |
+| [`adr/ADR-013-tenant-settings.md`](./adr/ADR-013-tenant-settings.md)                                   | Ajustes por tenant: locale, timezone y branding |
 
 ## Runbooks
 
