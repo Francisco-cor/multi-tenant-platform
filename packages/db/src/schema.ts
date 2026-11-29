@@ -103,6 +103,20 @@ export const tenantFeatureFlags = pgTable(
   () => [],
 );
 
+export const tenantSettings = pgTable('tenant_settings', {
+  tenantId: uuid('tenant_id')
+    .primaryKey()
+    .references(() => organizations.id, { onDelete: 'cascade' }),
+  locale: text('locale').notNull().default('en'),
+  timezone: text('timezone').notNull().default('UTC'),
+  displayName: text('display_name'),
+  primaryColor: text('primary_color'),
+  logoUrl: text('logo_url'),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const products = pgTable(
   'products',
   {
@@ -600,6 +614,7 @@ export const schema = {
   apiKeys,
   automations,
   tenantFeatureFlags,
+  tenantSettings,
 };
 
 export type Organization = typeof organizations.$inferSelect;
