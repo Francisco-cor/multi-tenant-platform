@@ -71,7 +71,7 @@ The web shell ships with English (`en`, canonical) and Spanish (`es`) catalogs i
 2. The browser's `Accept-Language` header, including region variants such as `es-MX`.
 3. `DEFAULT_LOCALE`.
 
-`SUPPORTED_LOCALES` narrows the compiled set; an unknown or empty value falls back to every compiled locale rather than leaving the interface without messages. The root layout writes the resolved locale to `<html lang>`, and the signed-in shell, sign-in page, invitation page and tenant 404 page render from the catalog. Domain pages that are still Spanish-first are listed as remaining work in [`IMPLEMENTATION_PLAN_2026-11-28.md`](../IMPLEMENTATION_PLAN_2026-11-28.md); do not claim full UI parity before they are migrated.
+`SUPPORTED_LOCALES` narrows the compiled set; an unknown or empty value falls back to every compiled locale rather than leaving the interface without messages. The root layout writes the resolved locale to `<html lang>`, and the signed-in shell, sign-in page, invitation page, tenant 404 and every signed-in page render from the catalog. Number and date formatting follows the same locale.
 
 ### Invitation links
 

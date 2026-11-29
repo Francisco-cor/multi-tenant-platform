@@ -23,12 +23,13 @@ The product interface has its own small catalog, separate from the documentation
 - [`apps/web/lib/locale.ts`](../apps/web/lib/locale.ts) resolves the request locale from the `platform_locale` cookie, then `Accept-Language`, then `DEFAULT_LOCALE`.
 - `SUPPORTED_LOCALES` controls which compiled locales the deployment offers. Unknown values are ignored and never produce a blank interface.
 
-The signed-in shell, sign-in page, invitation acceptance page and tenant 404 page read from this catalog. Domain pages (orders, inventory, files, members, dashboard body) remain Spanish-first and are tracked as remaining work; do not describe the UI as fully bilingual until they are migrated. When you migrate a page:
+The signed-in shell, sign-in page, invitation acceptance page, tenant 404 and every signed-in page read from this catalog. When you add UI copy or a new locale:
 
 1. Add keys to both catalogs in the same change; never leave the Spanish catalog without a value.
-2. Pass user data as interpolation variables (`{tenant}`, `{email}`), never concatenate translated fragments.
-3. Keep accessibility text (`aria-label`, skip links, error alerts) in the catalog too.
-4. Add or update a unit test in [`apps/web/lib/i18n.test.ts`](../apps/web/lib/i18n.test.ts) when you add a locale or a resolution rule.
+2. Pass user data as interpolation variables (`{tenant}`, `{email}`, `{count}`), never concatenate translated fragments.
+3. Keep accessibility text (`aria-label`, skip links, error alerts and table captions) in the catalog too.
+4. Format numbers and dates with the request locale (`formatMoney`, `formatDate`) instead of a hardcoded `es-ES`.
+5. Add or update a unit test in [`apps/web/lib/i18n.test.ts`](../apps/web/lib/i18n.test.ts) when you add a locale or a resolution rule.
 
 This catalog is not a translation of a document, so the staleness and header rules above do not apply to it. It follows the code review rules: both locales change together and the type checker enforces key parity.
 

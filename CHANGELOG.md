@@ -31,8 +31,10 @@ Versions are release tags; the current package version is `0.1.0`.
   and OIDC), confirms the membership through a server action, and reports
   invalid versus mismatched-email invitations separately.
 - English/Spanish UI message catalog with a cookie, `Accept-Language` and
-  `DEFAULT_LOCALE` resolver; the signed-in shell, sign-in page, invitation page
-  and tenant 404 page now use it.
+  `DEFAULT_LOCALE` resolver; the signed-in shell, sign-in page, invitation page,
+  tenant 404 and every signed-in page (dashboard, branches, orders, inventory,
+  files, members), plus status badges and error boundaries, now use it. Number
+  and date formatting follows the resolved locale.
 
 ### Changed
 

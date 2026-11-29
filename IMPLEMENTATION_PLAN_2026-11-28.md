@@ -435,10 +435,12 @@ Los commits están agrupados por fase y rama; los merges conservan el contexto d
   invitación. El retorno sobrevive tanto a `dev-login` como a OIDC mediante una
   cookie HttpOnly de 10 minutos; el redirect solo acepta rutas locales. La API
   distingue `INVITATION_INVALID` de `INVITATION_EMAIL_MISMATCH`.
-- **i18n de shell**: catálogo tipado en/es en `apps/web/lib/i18n.ts`, resolución
-  por cookie `platform_locale`, `Accept-Language` y `DEFAULT_LOCALE`, selector
-  de idioma en shell/login/invitación, `<html lang>` correcto y metadata
-  localizada. Cubiertos shell, login, invitaciones y 404 de tenant.
+- **i18n de UI**: catálogo tipado en/es en `apps/web/lib/i18n.ts`, resolución por
+  cookie `platform_locale`, `Accept-Language` y `DEFAULT_LOCALE`, selector de
+  idioma, `<html lang>` correcto y metadata localizada. Cubiertos shell, login,
+  invitaciones, 404, panel, sucursales, pedidos, inventario, archivos, miembros,
+  badges de estado, loading y error boundaries; importes y fechas usan el locale
+  de la petición.
 - **RLS de `users` y membresías sin definer**: migración `0033` con RLS `FORCE`,
   policies por rol, `platform_list_my_memberships()` como `SECURITY INVOKER`,
   eliminación del helper con argumento y deprecación de los dos helpers de
@@ -465,14 +467,13 @@ Los commits están agrupados por fase y rama; los merges conservan el contexto d
 | DB suites con PostgreSQL 16 (`RUN_DB_INTEGRATION=1`) | 54 tests, 0 fallos, incluidos RLS de users y catálogo       |
 | API `persistent-identity.integration`                | 6/6 con PostgreSQL real                                     |
 | API invitaciones (unit)                              | 9 tests entre enlace, email y aceptación                    |
-| `pnpm test:e2e` (Playwright, Chromium)               | 16/16, incluidos shell ES/EN y flujo de tenant              |
+| `pnpm test:e2e` (Playwright, Chromium)               | 17/17, incluidos shell ES/EN, panel y flujo de tenant       |
 
 No ejecutados: OIDC/Stripe reales y despliegue real. Los builds de imágenes Docker los cubre CI.
 
 ### 13.3 Pendiente inmediato
 
-1. Migrar las páginas de dominio restantes al catálogo (hoy siguen en español).
-2. Tenant settings (locale/timezone/branding por tenant) sobre feature flags.
-3. Release de contract: eliminar los helpers `SECURITY DEFINER` de organización
+1. Tenant settings (locale/timezone/branding por tenant) sobre feature flags.
+2. Release de contract: eliminar los helpers `SECURITY DEFINER` de organización
    una vez desplegado `0033`.
-4. Release `v0.2.0`: tag, notas y SBOM/provenance.
+3. Release `v0.2.0`: tag, notas y SBOM/provenance.

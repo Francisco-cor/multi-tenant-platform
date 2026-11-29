@@ -12,9 +12,6 @@ project for an OSS release.
 
 - **Release `v0.2.0`.** Tag the hardening work, publish release notes and the
   SBOM/provenance artifacts, and add the aggregator check to branch protection.
-- **Finish UI localisation.** The shell, sign-in, invitation acceptance and
-  tenant 404 pages now use the `en`/`es` catalog; migrate the remaining domain
-  pages (dashboard body, branches, orders, inventory, files, members) next.
 - **Tenant settings.** Add per-tenant branding/locale/timezone storage and API
   on top of the existing feature flags, without hardcoding a vertical.
 
@@ -33,6 +30,9 @@ project for an OSS release.
 
 ## Recently completed
 
+- **UI localisation (2026-11-29).** Every signed-in page, status badge, loading
+  state and error boundary now renders from the `en`/`es` catalog, with number
+  and date formatting driven by the request locale.
 - **Web invitation acceptance (2026-11-29).** Invitation emails link to the
   organization subdomain, `/invitations/<token>` survives sign-in through a
   short-lived return cookie, and the API distinguishes invalid tokens from
