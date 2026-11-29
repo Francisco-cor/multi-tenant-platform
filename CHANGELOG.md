@@ -26,6 +26,9 @@ Versions are release tags; the current package version is `0.1.0`.
   tag-driven release workflow with SBOM and provenance.
 - Configuration, extension and translation guides, a production environment
   template, and the consolidated 2026-11-28 deep audit.
+- `CITATION.cff` with software citation metadata, and a `docs/internal/`
+  section for the historical implementation plan so the public root stays
+  product-facing.
 - Web invitation acceptance: `/invitations/<token>` renders on the tenant
   subdomain, survives sign-in through a short-lived return cookie (dev login
   and OIDC), confirms the membership through a server action, and reports

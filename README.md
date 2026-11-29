@@ -162,6 +162,7 @@ The authoritative scope and task list for the current generalisation work is [IM
 - [Configuration reference](docs/CONFIGURATION.md) and [production environment template](.env.production.example)
 - [Extending the platform](docs/EXTENDING.md)
 - [Translations and language policy](docs/TRANSLATIONS.md)
+- [Citation metadata](CITATION.cff)
 - [Product tour and claims policy](docs/tour.md)
 - [System context](docs/architecture/system-context.md)
 - [Tenant isolation](docs/architecture/tenant-isolation.md)

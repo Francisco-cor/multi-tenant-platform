@@ -89,7 +89,7 @@ curl -s http://localhost:4000/v1/api-keys -H 'host: acme.app.localhost' -H "auth
 - [ ] Webhook de prueba entregado y firmado.
 - [ ] Clave anterior destruida tras la ventana.
 - [ ] Evidencia y fecha registradas.
-- [ ] Gap de KMS/Vault actualizado en `IMPLEMENTATION_PLAN.md` y `docs/threat-model.md`.
+- [ ] Gap de KMS/Vault actualizado en `../internal/IMPLEMENTATION_PLAN.md` y `docs/threat-model.md`.
 
 ## 7. Referencias
 

@@ -162,6 +162,7 @@ El alcance y la lista de tareas autoritativos del trabajo de generalización act
 - [Referencia de configuración](docs/CONFIGURATION.md) y [plantilla de entorno de producción](.env.production.example)
 - [Extensión de la plataforma](docs/EXTENDING.md)
 - [Traducciones y política de idioma](docs/TRANSLATIONS.md)
+- [Metadatos de citación](CITATION.cff)
 - [Recorrido de producto y política de claims](docs/tour.md)
 - [Contexto del sistema](docs/architecture/system-context.md)
 - [Aislamiento por tenant](docs/architecture/tenant-isolation.md)

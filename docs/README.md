@@ -111,6 +111,15 @@ Los runbooks y escenarios de fallo pueden seguir en español; al crear o cambiar
 - [`api/openapi.yaml`](./api/openapi.yaml) — especificación 3.1; las operaciones implementadas están documentadas y verificadas contra la tabla real de rutas Fastify.
 - `pnpm openapi:check` falla ante drift de rutas/métodos, seguridad incompleta o falta de `Idempotency-Key`; el hash es un recordatorio de cambio intencional.
 
+## Documentos internos
+
+Material de trabajo e histórico; no es documentación de producto y no se enlaza desde el README público.
+
+| Documento                                                              | Para qué                                               |
+| ---------------------------------------------------------------------- | ------------------------------------------------------ |
+| [`internal/README.md`](./internal/README.md)                           | Índice y reglas de los documentos internos             |
+| [`internal/IMPLEMENTATION_PLAN.md`](./internal/IMPLEMENTATION_PLAN.md) | Plan histórico de 2026-11-13, conservado como registro |
+
 ## Verificación
 
 ```bash

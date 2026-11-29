@@ -33,6 +33,10 @@ project for an OSS release.
 - **UI localisation (2026-11-29).** Every signed-in page, status badge, loading
   state and error boundary now renders from the `en`/`es` catalog, with number
   and date formatting driven by the request locale.
+- **OSS packaging cleanup (2026-11-29).** The historical plan moved to
+  `docs/internal/`, `CITATION.cff` was added, and CODEOWNERS names the
+  security/API/web/database paths explicitly. A second maintainer is still the
+  release blocker for `v0.2.0`.
 - **Web invitation acceptance (2026-11-29).** Invitation emails link to the
   organization subdomain, `/invitations/<token>` survives sign-in through a
   short-lived return cookie, and the API distinguishes invalid tokens from

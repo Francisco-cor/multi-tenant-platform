@@ -1,6 +1,6 @@
 # Política de seguridad
 
-- Última revisión: 2026-11-13
+- Última revisión: 2026-11-29
 - Owner: `@Francisco-cor`
 - Contacto: GitHub Security Advisories del repositorio. No hay dirección de email de seguridad publicada todavía; no uses issues públicos ni placeholders.
 
@@ -15,8 +15,8 @@ No reportes vulnerabilidades mediante issues públicos ni incluyas secretos, tok
 ## Alcance
 
 - En scope: `apps/api` (`/v1/*` tenant-scoped con RLS `FORCE`), `apps/web` (middleware y BFF), `apps/worker` (BullMQ, HMAC, retries), `packages/auth` (OIDC state/nonce), `packages/db` (RLS, outbox, auditoría append-only), `webhooks` (HMAC, SSRF), `audit_log`, `files` S3 presigned, rate limiting y circuit breakers.
-- Fuera del primer release: facturación SaaS completa, app móvil, BI y edición colaborativa. Ver `IMPLEMENTATION_PLAN.md`.
-- Pendiente de producción: KMS/Vault, egress proxy con allowlist, autenticación del `/metrics` del API, Stripe live y manifests K8s/Terraform.
+- Fuera del primer release: facturación SaaS completa, app móvil, BI y edición colaborativa. Ver `docs/internal/IMPLEMENTATION_PLAN.md`.
+- Pendiente de producción: KMS/Vault, egress proxy con allowlist, Stripe live y manifests K8s/Terraform. El `/metrics` del API exige `METRICS_TOKEN` cuando está configurado; sin token en un perfil production-like responde `503`.
 
 ## Aislamiento y roles
 
@@ -41,10 +41,10 @@ No reportes vulnerabilidades mediante issues públicos ni incluyas secretos, tok
 - `quality`: `format:check`, `lint`, `typecheck`, `build`, `test:scripts`, `openapi:check`, `migrate:check`, `docker compose config`.
 - `openapi:check` construye la app con adaptadores en memoria y falla si el YAML y la tabla real de rutas Fastify divergen, si una operación protegida no documenta 401/403, si falta `Idempotency-Key` en `POST /v1/orders` o si falta un esquema de seguridad. El hash de `docs/api/.openapi.hash` es solo un recordatorio de cambio intencional.
 - `unit`: `pnpm test:coverage`; falla si no se ejecuta ningún test.
-- `integration`: PostgreSQL, Redis y MinIO con imágenes pinneadas; migraciones, RLS y suites de API/worker.
+- `integration`: PostgreSQL, Redis y S3Mock con imágenes pinneadas; migraciones, RLS y suites de API/worker.
 - `security`: `pnpm audit --prod --audit-level=high`, gitleaks, Semgrep (`p/security-audit`, `p/secrets`, `p/owasp-top-ten`) y Trivy `CRITICAL,HIGH`.
 - `codeql`: condicional a repo público o `vars.ENABLE_CODEQL=true`.
-- `e2e`: opt-in con `vars.ENABLE_E2E=true`; no es gate por defecto.
+- `e2e`: Playwright/Chromium sobre API en memoria, S3 fake y Next dev. Se ejecuta en `main` y en PRs del mismo repositorio; los PRs desde forks lo omiten y `ci-gate` lo registra como skip explícito.
 
 Si CI falla, revisa `docs/security/exceptions.md` antes de añadir una excepción. Todo cambio de tenant/auth/storage/webhook requiere prueba negativa `403/404` y entrada de auditoría.
 
@@ -60,7 +60,7 @@ La rotación de la clave maestra de cifrado y los secretos de proveedor es manua
 
 ## Métricas y observabilidad
 
-- El `/metrics` del API **no** tiene autenticación en el código. Debe exponerse solo en red privada o detrás de un proxy con allowlist; no se debe publicar en Internet.
+- El `/metrics` del API comprueba `METRICS_TOKEN`: una petición sin Bearer válido recibe `403` cuando el token está configurado, y un proceso production-like sin token responde `503`. El token no sustituye la restricción de red: mantén el endpoint en una red privada o detrás de un proxy con allowlist.
 - El worker soporta `WORKER_METRICS_TOKEN`; si `NODE_ENV=production` y falta, emite un warning y el operador debe mantener el puerto privado.
 - `GET /metrics` no debe contener PII ni secretos; los logs usan `tenantHash`, no `tenantId` crudo en labels.
 

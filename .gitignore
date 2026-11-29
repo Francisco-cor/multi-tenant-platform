@@ -47,7 +47,6 @@ Thumbs.db
 !.vscode/settings.json
 
 # Project documentation is intentionally versioned.
-!IMPLEMENTATION_PLAN.md
 !docs/**/*.md
 
 # Elevation plan is session-local and not versioned.

@@ -1,6 +1,14 @@
-# Repository maintainer. See MAINTAINERS.md; add real users or organization
+# Repository maintainers. See MAINTAINERS.md; add real users or organization
 # teams here once they exist. Do not reference placeholder team handles.
+#
+# Bus factor: this is a single-maintainer project. Before v0.2.0, appoint a
+# second reviewer with access to Security Advisories and update MAINTAINERS.md
+# and this file together; do not invent a handle before that person exists.
 * @Francisco-cor
-/infra/ @Francisco-cor
+/.github/ @Francisco-cor
+/SECURITY.md @Francisco-cor
+/apps/api/ @Francisco-cor
+/apps/web/ @Francisco-cor
 /packages/db/ @Francisco-cor
-/docs/adr/ @Francisco-cor
+/infra/ @Francisco-cor
+/docs/ @Francisco-cor

@@ -61,7 +61,7 @@ psql $DATABASE_URL -c "ALTER TABLE branches DROP COLUMN description;" # solo cua
 
 ## Recuperación
 
-- **Roll-forward**, no `rollback` de DB: si `vN+1` tiene bug, se despliega `vN+2` con fix, no `DROP COLUMN`. `ROLLBACK` de app no implica `ROLLBACK` de schema (`IMPLEMENTATION_PLAN.md` (runbook de rollback)).
+- **Roll-forward**, no `rollback` de DB: si `vN+1` tiene bug, se despliega `vN+2` con fix, no `DROP COLUMN`. `ROLLBACK` de app no implica `ROLLBACK` de schema (`../internal/IMPLEMENTATION_PLAN.md` (runbook de rollback)).
 - Si `contract` ya se hizo y `vN` aún vivo, `vN` fallará `SELECT` con `description` missing → por eso `contract` se difiere 1 release.
 - Backfill controlado: `UPDATE branches SET description='' WHERE description IS NULL LIMIT 1000` en batches pequeños reanudables, no `UPDATE` masivo bloqueante.
 

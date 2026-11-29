@@ -2,7 +2,7 @@
 
 > Auditoría profunda y plan de corrección/generalización para convertir el repositorio en una base open source multi-tenant reutilizable, no en una demo de un vertical concreto.
 >
-> Estado: **propuesto y en ejecución**. Este documento es la fuente de verdad de la sesión; el estado histórico sigue en [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
+> Estado: **propuesto y en ejecución**. Este documento es la fuente de verdad de la sesión; el estado histórico sigue en [`docs/internal/IMPLEMENTATION_PLAN.md`](docs/internal/IMPLEMENTATION_PLAN.md).
 
 ## 1. Baseline verificado (antes de tocar código)
 
@@ -448,7 +448,10 @@ Los commits están agrupados por fase y rama; los merges conservan el contexto d
   transacciones y la resolución de organizaciones pasa por `platform_auth`.
 - **Documentación**: ADR-012, actualización de identidad/aislamiento, configuración
   de locales, política de traducción de UI, auditoría (estado de remediación),
-  README/README.es, ROADMAP y CHANGELOG.
+  README/README.es, ROADMAP y CHANGELOG. El plan histórico se movió a
+  `docs/internal/`; se añadió `CITATION.cff` y CODEOWNERS explicita las rutas de
+  seguridad, API, web, base de datos e infraestructura. `SECURITY.md` corrigió
+  las afirmaciones obsoletas sobre `/metrics`, MinIO y E2E.
 
 ### 13.2 Evidencia ejecutada
 
@@ -461,7 +464,7 @@ Los commits están agrupados por fase y rama; los merges conservan el contexto d
 | `pnpm test:scripts`                                  | 18/18                                                       |
 | `pnpm openapi:check`                                 | 67 operaciones, hash actualizado                            |
 | `pnpm migrate:check`                                 | 42 migraciones, 0 warnings                                  |
-| `node scripts/check-docs-links.mjs`                  | 70 documentos, sin enlaces roto                             |
+| `node scripts/check-docs-links.mjs`                  | 71 documentos, sin enlaces roto                             |
 | `pnpm format:check`                                  | OK                                                          |
 | `pnpm build`                                         | 11/11 tareas OK (API, worker, web/Next)                     |
 | DB suites con PostgreSQL 16 (`RUN_DB_INTEGRATION=1`) | 54 tests, 0 fallos, incluidos RLS de users y catálogo       |

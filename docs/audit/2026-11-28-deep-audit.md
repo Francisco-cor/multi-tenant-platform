@@ -313,6 +313,7 @@ This audit is a snapshot. The following items were closed after publication and 
 - **R-04 — `SECURITY DEFINER` membership helper:** closed. `platform_list_my_memberships()` is now `SECURITY INVOKER` with `memberships_self_read` (`user_id = app_user_id()`); the argument-taking helper was dropped. Evidence: the same DB suites and `apps/api/src/persistent-identity.integration.test.ts`.
 - **R-13 — `tenant_users` grant without underlying SELECT:** resolved earlier by `0032` revoking the view grant from `platform_auth`; `0033` grants only the membership columns needed by the self policy.
 - **UI localisation and invitation acceptance:** the web shell, sign-in, invitation, tenant-404 and every signed-in page now use an en/es catalog; invitation links land on the tenant subdomain and the `/invitations/<token>` page completes acceptance.
+- **OSS-12 (root internals):** the historical 65 KB plan moved to `docs/internal/IMPLEMENTATION_PLAN.md` with an internal index; the public root now points readers to README, ROADMAP and CHANGELOG. `CITATION.cff` was added for citation metadata.
 
 The two organization lookup helpers remain `SECURITY DEFINER` for rolling-deploy compatibility only; new code reads organizations through `platform_auth`. They are marked deprecated in `0033` and should be removed in the next contract release.
 

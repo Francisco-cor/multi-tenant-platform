@@ -9,7 +9,7 @@
 5. Si tocas contratos HTTP, actualiza `docs/api/openapi.yaml`: `pnpm openapi:check` compara la especificación con la tabla real de rutas Fastify y falla ante drift, falta de 401/403 o `Idempotency-Key`. Si el cambio es intencional, actualiza también el hash recordatorio con `echo <hash> > docs/api/.openapi.hash` (el comando se imprime en el aviso).
 6. Describe migraciones (`schema/` vs `data/` vs `indexes/` + `CONCURRENTLY`), retries, observabilidad y rollback cuando el cambio los afecte.
 7. Verifica Docker builds si tocas `Dockerfile` o `tsconfig.build.json`: `docker build -f apps/<app>/Dockerfile -t test:local .`
-8. No presentes una fase como cerrada sin evidencia de CI; el estado vive en `README.md` y el anexo de `IMPLEMENTATION_PLAN.md`.
+8. No presentes una fase como cerrada sin evidencia de CI; el estado vive en `README.md` y el anexo de `docs/internal/IMPLEMENTATION_PLAN.md`.
 
 ## Commits
 

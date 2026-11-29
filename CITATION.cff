@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it using the metadata below.
+title: Multi-tenant Platform
+abstract: >-
+  Reference architecture for a multi-tenant SaaS platform with tenant
+  subdomains, PostgreSQL row-level security, RBAC, audit logging, transactional
+  outbox, replaceable infrastructure adapters and a bilingual web console.
+authors:
+  - family-names: Cordero
+    given-names: Francisco
+    alias: Francisco-cor
+    website: https://github.com/Francisco-cor
+repository-code: https://github.com/Francisco-cor/multi-tenant-platform
+url: https://github.com/Francisco-cor/multi-tenant-platform
+license: MIT
+version: 0.1.0
+type: software
+keywords:
+  - multi-tenant
+  - saas
+  - postgresql
+  - row-level-security
+  - fastify
+  - nextjs
+  - typescript
