@@ -3,6 +3,7 @@ import { loadWorkerEnvironment } from '@platform/config';
 import { createDatabase, sql, type DatabaseHandle } from '@platform/db';
 import { metrics, createLogger, initTracing } from '@platform/observability';
 import { createWorkerProcessor } from './consumer.js';
+import { releaseOwnedJobs } from './dedup.js';
 import { runShutdown } from './lifecycle.js';
 import { createPaymentProvider } from './providers/createPaymentProvider.js';
 import type { PaymentProvider } from './providers/paymentProvider.js';
@@ -54,6 +55,18 @@ async function closeResources(force: boolean): Promise<void> {
     if (queueFactory && !closedSteps.has('workers')) {
       await queueFactory.closeAll({ force: true }).catch(() => undefined);
     }
+    // Release leases before exiting: a stalled-job retry must not wait out the
+    // full lease. Bounded so the forced path cannot hang on the DB (F6).
+    const activeDatabase = database;
+    if (activeDatabase) {
+      await Promise.race([
+        releaseOwnedJobs(activeDatabase),
+        new Promise<void>((resolve) => {
+          const releaseTimer = setTimeout(resolve, 1_000);
+          releaseTimer.unref?.();
+        }),
+      ]).catch(() => undefined);
+    }
     return;
   }
   await closeStep('ready-file', () => rm(readyFile, { force: true }));
@@ -69,6 +82,10 @@ async function closeResources(force: boolean): Promise<void> {
   });
   await closeStep('workers', () => queueFactory?.closeAll({}));
   await closeStep('health-server', () => healthServer?.close());
+  await closeStep('job-leases', async () => {
+    const activeDatabase = database;
+    if (activeDatabase) await releaseOwnedJobs(activeDatabase);
+  });
   await closeStep('database', () => database?.close());
   await closeStep('relay-database', () => relayDatabase?.close());
 }

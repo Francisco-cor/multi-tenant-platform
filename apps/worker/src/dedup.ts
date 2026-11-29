@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from '@platform/db';
 import type { DatabaseHandle } from '@platform/db';
+import { createLogger } from '@platform/observability';
 import { workerTenantTransaction } from './tenant-db.js';
 import { workerMetrics } from './worker-metrics.js';
+
+const logger = createLogger({ service: 'worker' });
 
 /**
  * Dedupe via `processed_jobs` table.
@@ -36,6 +39,25 @@ export class JobInProgressError extends Error {
 
 export const JOB_LEASE_DURATION_MS = 5 * 60 * 1000;
 export const JOB_LEASE_RENEWAL_MS = 60 * 1000;
+/** Renewal failures tolerated before an ownership read may declare loss (F7). */
+export const JOB_LEASE_MAX_CONSECUTIVE_FAILURES = 3;
+
+interface OwnedLease {
+  jobId: string;
+  tenantId: string;
+  leaseToken: string;
+}
+
+/** Leases claimed by this process, released on shutdown before the DB closes (F6). */
+const ownedLeases = new Map<string, OwnedLease>();
+
+function leaseKey(lease: { jobId: string; tenantId: string }): string {
+  return `${lease.tenantId}:${lease.jobId}`;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 function decodeJsonbResult(value: string | null): unknown {
   if (value === null) return undefined;
@@ -101,6 +123,24 @@ export async function renewJobLease(
   return renewed.length > 0;
 }
 
+/** Ownership read used before declaring a lease lost (F7). */
+export async function isJobLeaseOwned(
+  db: DatabaseHandle,
+  input: { jobId: string; tenantId: string; leaseToken: string },
+): Promise<boolean> {
+  const rows = await workerTenantTransaction(db, input.tenantId, `dedup:${input.jobId}`, (tx) =>
+    tx.execute<{ id: string }>(sql`
+      select job_id as id from processed_jobs
+      where job_id=${input.jobId}
+        and tenant_id=${input.tenantId}::uuid
+        and status='processing'
+        and lease_token=${input.leaseToken}
+      limit 1
+    `),
+  );
+  return rows.length > 0;
+}
+
 export interface LeaseHeartbeat {
   lost: () => boolean;
   stop: () => Promise<void>;
@@ -110,32 +150,61 @@ export interface LeaseHeartbeat {
  * Renew a job lease while a long handler runs. Losing the lease is reported via
  * `lost()` and a metric; the handler is not aborted because it may already have
  * performed an external effect.
+ *
+ * A single transient renewal error must not discard a successful handler
+ * result, so loss is declared only after N consecutive failures *and* an
+ * ownership read confirms another worker owns the row (F7).
  */
 export function startJobLeaseHeartbeat(
   db: DatabaseHandle,
   input: { jobId: string; tenantId: string; leaseToken: string },
-  options: { renewalMs?: number; durationMs?: number } = {},
+  options: {
+    renewalMs?: number;
+    durationMs?: number;
+    maxConsecutiveFailures?: number;
+  } = {},
 ): LeaseHeartbeat {
   let lost = false;
   let active = true;
+  let consecutiveFailures = 0;
   let inFlight: Promise<void> = Promise.resolve();
   const renewalMs = options.renewalMs ?? JOB_LEASE_RENEWAL_MS;
+  const maxConsecutiveFailures =
+    options.maxConsecutiveFailures ?? JOB_LEASE_MAX_CONSECUTIVE_FAILURES;
+
+  const confirmLost = async (): Promise<void> => {
+    try {
+      if (await isJobLeaseOwned(db, input)) {
+        // Still ours: the renewal failure was transient.
+        consecutiveFailures = 0;
+        return;
+      }
+    } catch {
+      // Cannot read ownership: treat as transient rather than discarding work.
+      return;
+    }
+    if (lost) return;
+    lost = true;
+    workerMetrics.increment('job_lease_lost_total');
+  };
 
   const renew = async (): Promise<void> => {
     if (!active || lost) return;
+    let renewed = false;
     try {
-      const ok = await renewJobLease(db, {
+      renewed = await renewJobLease(db, {
         ...input,
         ...(options.durationMs !== undefined ? { durationMs: options.durationMs } : {}),
       });
-      if (!ok) {
-        lost = true;
-        workerMetrics.increment('job_lease_lost_total');
-      }
     } catch {
-      lost = true;
-      workerMetrics.increment('job_lease_lost_total');
+      renewed = false;
     }
+    if (renewed) {
+      consecutiveFailures = 0;
+      return;
+    }
+    consecutiveFailures += 1;
+    if (consecutiveFailures >= maxConsecutiveFailures) await confirmLost();
   };
 
   const timer = setInterval(() => {
@@ -167,7 +236,7 @@ async function claimJob(
   return workerTenantTransaction(db, input.tenantId, `dedup:${input.jobId}`, async (tx) => {
     const inserted = await tx.execute<{ status: string }>(sql`
       insert into processed_jobs (job_id, tenant_id, queue, status, lease_until, lease_token)
-      values (${input.jobId}, ${input.tenantId}::uuid, ${input.queue}, 'processing', now() + interval '5 minutes', ${leaseToken})
+      values (${input.jobId}, ${input.tenantId}::uuid, ${input.queue}, 'processing', now() + (${JOB_LEASE_DURATION_MS}::text || ' milliseconds')::interval, ${leaseToken})
       on conflict (job_id) do nothing
       returning status
     `);
@@ -175,7 +244,7 @@ async function claimJob(
 
     const reclaimed = await tx.execute<{ status: string }>(sql`
       update processed_jobs
-      set lease_until=now() + interval '5 minutes', lease_token=${leaseToken}
+      set lease_until=now() + (${JOB_LEASE_DURATION_MS}::text || ' milliseconds')::interval, lease_token=${leaseToken}
       where job_id=${input.jobId}
         and tenant_id=${input.tenantId}::uuid
         and status='processing'
@@ -215,6 +284,36 @@ async function releaseJob(
   );
 }
 
+/**
+ * Best-effort release of every lease this process still owns. Called during
+ * shutdown before the database closes so a fast retry (e.g. BullMQ stalled-job
+ * re-delivery) does not see `job_in_progress` for the rest of the lease (F6).
+ */
+export async function releaseOwnedJobs(db: DatabaseHandle): Promise<number> {
+  const leases = [...ownedLeases.values()];
+  let released = 0;
+  await Promise.all(
+    leases.map(async (lease) => {
+      try {
+        await releaseJob(db, lease);
+        ownedLeases.delete(leaseKey(lease));
+        released += 1;
+      } catch (error) {
+        workerMetrics.increment('job_release_failures_total');
+        logger.error(
+          {
+            jobId: lease.jobId,
+            tenantHash: lease.tenantId.slice(0, 8),
+            error: errorMessage(error),
+          },
+          'job_lease_release_failed',
+        );
+      }
+    }),
+  );
+  return released;
+}
+
 export interface WithDedupOptions {
   leaseRenewalMs?: number;
   onLeaseLost?: (jobId: string) => void;
@@ -238,6 +337,8 @@ export async function withDedup<T>(
   if (claim.status === 'completed') return { deduped: true, result: claim.result as T };
 
   const leaseToken = claim.leaseToken;
+  const lease: OwnedLease = { jobId: input.jobId, tenantId: input.tenantId, leaseToken };
+  ownedLeases.set(leaseKey(lease), lease);
   const heartbeat = startJobLeaseHeartbeat(
     db,
     { ...input, leaseToken },
@@ -254,10 +355,22 @@ export async function withDedup<T>(
   } catch (error) {
     // A lost lease owns this row now: deleting it would release the new owner's claim.
     if (!(error instanceof JobLeaseLostError) && !heartbeat.lost()) {
-      await releaseJob(db, { ...input, leaseToken }).catch(() => undefined);
+      await releaseJob(db, lease).catch((releaseError: unknown) => {
+        workerMetrics.increment('job_release_failures_total');
+        logger.error(
+          {
+            jobId: input.jobId,
+            queue: input.queue,
+            tenantHash: input.tenantId.slice(0, 8),
+            error: errorMessage(releaseError),
+          },
+          'job_release_failed',
+        );
+      });
     }
     throw error;
   } finally {
+    ownedLeases.delete(leaseKey(lease));
     await heartbeat.stop();
   }
 }
