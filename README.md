@@ -1,161 +1,178 @@
 # Multi-Tenant SaaS Platform
 
-Operations Hub B2B para organizaciones con múltiples sucursales. El proyecto prioriza aislamiento tenant real, consistencia bajo reintentos y evidencia operativa sobre la cantidad de pantallas.
+An open-source reference architecture for multi-tenant SaaS products. It implements the platform layer that most SaaS products rebuild: tenant-aware identity and sessions, organizations and memberships, role-based access control, PostgreSQL row-level security, audit logging, a transactional outbox with workers, S3-backed files, and signed webhooks. Branches, orders, inventory, and payments are included as reference modules that show how a domain plugs into that core.
 
-## Estado por fase
+The code is TypeScript across the stack and runs locally with Docker Compose and pnpm. It is a working reference, not a hosted product and not a production certification. The [status](#status) section lists what is proven and what is not.
 
-Estado verificado el **2026-11-13** sobre `main` fusionado. Una fase solo se marca **Completa** si el código existe, sus pruebas pasan en CI y la documentación operativa está enlazada. Las fases con implementación real pero evidencia incompleta se marcan **Parcial**; no se presentan como cerradas.
+## What it is
 
-| Fase                               | Código   | Pruebas  | Docs     | Evidencia                                                                                           | Gaps conocidos                                                                                                                                   |
-| ---------------------------------- | -------- | -------- | -------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 0 Bootstrap                        | Completa | Completa | Completa | `pnpm install`, `pnpm build`, Compose de infraestructura                                            | Nada bloqueante para local                                                                                                                       |
-| 1 Contratos y dominio              | Completa | Parcial  | Completa | `pnpm openapi:check`; esquemas Zod y dominio                                                        | Contrato OpenAPI 3.1 reconciliado y verificado contra la tabla real de rutas; quedan pruebas de contrato de todos los payloads fuera del alcance |
-| 2 Identidad, tenants y RBAC        | Completa | Parcial  | Completa | API + BFF web, sesiones y RBAC; tests unitarios                                                     | E2E opt-in; `dev-login` contra el store persistente no está validado (gap de sesión user-bound); no se usa como evidencia                        |
-| 3 PostgreSQL, migraciones y RLS    | Completa | Completa | Completa | Migraciones 0001–0030, roles `platform_app`/`platform_auth`, RLS `FORCE`; integración en CI         | RLS depende de un login gestionado que asuma el rol sin `BYPASSRLS`                                                                              |
-| 4 Órdenes                          | Parcial  | Parcial  | Parcial  | `orders`, creación/listado/consulta y saga de pago; `Idempotency-Key` cableada                      | Sin líneas de orden, precios capturados ni export                                                                                                |
-| 5 Inventario concurrente           | Completa | Completa | Completa | Reserva 15 min, `UPDATE ... WHERE available >= qty`, expiración `SKIP LOCKED`, test stock 1         | Los escenarios `k6` no se ejecutan en CI                                                                                                         |
-| 6 Archivos S3                      | Completa | Completa | Completa | Presign → finalize → download, RLS, GC; integración S3 (S3Mock) en CI                               | `presigned-upload` y el alias `presign` existen; no hay CDN ni antivirus                                                                         |
-| 7 Outbox, BullMQ y workers         | Completa | Completa | Completa | Outbox transaccional, relay `SKIP LOCKED`, dedupe, leases, DLQ, readiness de worker                 | Retención existe como helper de DB; no hay scheduler de retención cableado                                                                       |
-| 8 Pagos                            | Parcial  | Parcial  | Completa | `FakePaymentProvider`, saga, webhook HMAC y reconciler; `StripePaymentProvider` con tests unitarios | Stripe no está probado contra la API real ni en sandbox; no hay reembolsos                                                                       |
-| 9 Webhooks y automatizaciones      | Completa | Parcial  | Completa | Endpoints, deliveries, replay, inbound dedupe, automatizaciones versionadas, egress con DNS pinning | Sin receptor real en CI ni prueba de entrega contra internet                                                                                     |
-| 10 Cache, rate limit y resiliencia | Completa | Parcial  | Completa | Cache tenant-scoped, rate limit por IP/tenant/usuario/endpoint, breakers                            | Pruebas usan Redis/InMemory simulados; no hay Redis real en CI para cache                                                                        |
-| 11 Auditoría y seguridad           | Parcial  | Completa | Completa | `audit_log` + `platform_audit_log`, roles separados, headers, SSRF, CI de seguridad                 | KMS/Vault pendiente; egress proxy pendiente; auditoría best-effort fuera de la transacción de negocio                                            |
-| 12 Observabilidad                  | Completa | Completa | Completa | Trazas, logs redactados, RED metrics, alertas y dashboards; `/metrics` con token                    | Falta restricción por red/perímetro además del token                                                                                             |
-| 13 Testing y fallos                | Parcial  | Parcial  | Completa | Vitest, integración CI, escenarios documentados                                                     | E2E opt-in, `k6` fuera de CI y varios escenarios son procedimientos, no evidencia reciente                                                       |
-| 14 Migraciones y despliegues       | Parcial  | Parcial  | Completa | Expand-contract, migraciones por clase, runbook de rollback                                         | Sin rollout real de dos versiones ni clúster; contract diferido                                                                                  |
-| 15 Docker, K8s y Terraform         | Parcial  | Parcial  | Parcial  | Imágenes no-root de API/web/worker y Compose; matriz Docker en CI                                   | No hay manifests Kubernetes ni Terraform en el árbol                                                                                             |
-| 16 CI/CD y release                 | Parcial  | Completa | Parcial  | CI con calidad, unit, integración y seguridad                                                       | No hay pipeline de staging/producción, canary, ni release inmutable                                                                              |
+- A reusable platform core for tenant isolation, identity, authorization, audit, background work, files, and webhooks.
+- A set of reference domain modules that demonstrate the core boundaries without pretending to be a complete business application.
+- An evidence-first codebase: migrations, unit and integration tests, an OpenAPI conformance check, security checks, and CI for quality, integration, Docker, and browser E2E.
 
-Evidencia local reproducible:
+## What it is not
+
+- Not a finished SaaS product. Billing, plan management, a support console, and customer onboarding are not included.
+- Not an operations suite for one industry. Branches, orders, inventory, and payments are examples of domain modules, not the product identity.
+- Not production-certified. There is no SOC 2 or ISO 27001 report, no uptime commitment, and no managed service.
+- Not a Kubernetes or Terraform distribution. Local Compose files and container images exist; cluster manifests do not.
+- Not a no-code or plugin runtime. Extension means code plus replaceable adapters.
+
+## Modules
+
+### Core
+
+| Module                  | What it provides                                                                                         |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| Identity and sessions   | OIDC login with state, nonce, and PKCE; one-time state; session cookies; test-only `dev-login`           |
+| Tenants and memberships | Organizations, memberships, invitations, tenant subdomains, organization switching                       |
+| RBAC                    | API permission checks, a role-permission matrix, and owner/admin/member/auditor roles                    |
+| PostgreSQL RLS          | Tenant-scoped transactions with `app.tenant_id`, `FORCE ROW LEVEL SECURITY`, and separate database roles |
+| Audit                   | Append-only tenant audit log plus a platform audit log for non-tenant events                             |
+| Outbox and workers      | Transactional outbox, relay with `SKIP LOCKED`, BullMQ workers, dedupe, leases, and a dead-letter queue  |
+| Files                   | S3 presigned upload and download, finalize step, tenant checks, and garbage collection                   |
+| Webhooks                | HMAC signatures, inbound dedupe, deliveries, replay, and an SSRF egress guard                            |
+
+Supporting infrastructure includes Redis cache and rate limits, circuit breakers, OpenTelemetry traces, Prometheus metrics, and Grafana dashboards.
+
+### Reference domain modules
+
+| Module    | What it provides                                                                                                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Branches  | Organization-scoped locations and membership checks                                                                            |
+| Orders    | Order creation and retrieval with idempotency and payment saga wiring. Line items and captured prices are not implemented yet. |
+| Inventory | Temporary reservations with atomic decrement and expiry, including a stock-1 concurrency test                                  |
+| Payments  | Payment state machine, fake provider, Stripe adapter (unit tested only), webhook HMAC, and a reconciler                        |
+
+These modules are optional integration examples. A fork can remove them or use them as a template for its own domain.
+
+## Architecture summary
+
+One Next.js app serves the UI and the server-side BFF. One Fastify API serves `/v1`. One worker process runs BullMQ jobs and the outbox relay. PostgreSQL is the system of record. Redis provides cache, rate limiting, queues, and dedupe. S3 stores files through presigned URLs. An external OIDC provider handles sign-in.
+
+```text
+browser
+  -> web (Next.js, tenant host, BFF)
+  -> api (Fastify, /v1)
+       -> PostgreSQL (RLS, migrations, outbox, audit)
+       -> Redis (cache, rate limit, BullMQ)
+       -> S3 (presigned files)
+       -> OIDC provider
+  worker (BullMQ + outbox relay)
+       -> PostgreSQL, Redis, S3, payment provider, webhook endpoints
+```
+
+Tenant isolation has three layers:
+
+1. The authenticated context is the only source of `tenant_id`.
+2. Tenant-scoped repositories require an explicit context; there are no global lookups by ID.
+3. PostgreSQL enforces `FORCE ROW LEVEL SECURITY` inside transactions that set `app.tenant_id`.
+
+The database roles are separated: `platform_app` for tenant requests, `platform_auth` for credentials and sessions, and `platform_worker` for the global relay. The worker uses `BYPASSRLS` only for that relay and does not serve tenant requests. See [tenant isolation](docs/architecture/tenant-isolation.md), [system context](docs/architecture/system-context.md), and the [ADRs](docs/adr/).
+
+## Requirements
+
+- Node.js `24.x`
+- pnpm `11.x`
+- Docker Engine or Docker Desktop with Compose v2
+- An OIDC provider if you want a signed-in browser session
+
+## Quickstart
+
+```bash
+pnpm install
+cp .env.example .env
+docker compose up -d
+pnpm --filter @platform/db migrate
+pnpm --filter @platform/db seed   # optional, idempotent, creates demo data
+pnpm dev
+```
+
+On PowerShell, replace `cp` with `Copy-Item .env.example .env`.
+
+Compose starts PostgreSQL, Redis, S3Mock, the OpenTelemetry collector, Prometheus, Grafana, and Alertmanager. It does not start the API, web, or worker; `pnpm dev` runs those from the workspace with `tsx watch`.
+
+Local endpoints:
+
+- Web: <http://localhost:3000>, demo tenant: <http://acme.app.localhost:3000>
+- API: <http://localhost:4000>
+- API liveness: <http://localhost:4000/health/live>
+- Worker readiness: <http://localhost:4010/health/ready>
+- Grafana: <http://localhost:3001>
+- Prometheus: <http://localhost:9090>
+- S3Mock: <http://localhost:9000>
+
+The seed creates the `acme` and `contoso` demo organizations, two demo users, branches, and products. Browser sign-in uses OIDC, and the local Compose stack does not include an identity provider: set `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_REDIRECT_URI` to a provider you control before signing in. The `dev-login` route is for tests and the in-memory identity store; it is not validated against the persistent seeded database. See [identity and tenant context](docs/architecture/identity-and-tenant-context.md).
+
+`pnpm dev` loads `.env` through `scripts/dev.mjs`. Running an app script directly, such as `pnpm --filter @platform/api dev`, does not load `.env`; export the variables or use `node --env-file=.env`.
+
+Local Compose uses Adobe S3Mock as an S3-compatible test double because MinIO's public images now require registry authentication. Production must point `S3_ENDPOINT` at real S3 or MinIO.
+
+## Verification
 
 ```bash
 pnpm format:check
 pnpm lint
 pnpm typecheck
-pnpm build
 pnpm test:unit
 pnpm openapi:check
-pnpm migrate:check
+node scripts/check-docs-links.mjs
 ```
 
-La integración real de PostgreSQL/Redis/S3 vive en `.github/workflows/ci.yml` (`integration`) y requiere servicios. No se debe afirmar que E2E o Fase 13 están cerrados: el job `e2e` solo corre con `vars.ENABLE_E2E=true`.
+`pnpm test:integration` expects PostgreSQL, Redis, and S3-compatible storage. CI runs it with service containers. The browser E2E suite runs with `pnpm test:e2e`; CI runs it for pull requests from this repository and for pushes to `main`. Fork pull requests skip E2E because they do not get repository context, and the CI gate records the skip instead of treating it as a pass.
 
-El detalle de la auditoría, las correcciones y los gaps que siguen abiertos está en [`docs/audit/2026-11-13-hardening.md`](docs/audit/2026-11-13-hardening.md).
+The full gate list lives in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
-## Requisitos locales
-
-- Node.js `24.x`
-- pnpm `11.x`
-- Docker Desktop con Compose
-
-## Quickstart
-
-```bash
-pnpm install --ignore-scripts
-cp .env.example .env
-docker compose up -d
-pnpm dev
-```
-
-En PowerShell, usa `Copy-Item .env.example .env`. El servicio local `s3` usa S3Mock (compatible con la API S3) porque las imágenes públicas de MinIO ya exigen autenticación de registro; producción debe apuntar a S3/MinIO real. Las dependencias locales quedan disponibles en:
-
-- Web: <http://localhost:3000> (tenant de ejemplo: `acme.app.localhost:3000`)
-- API: <http://localhost:4000>
-- API liveness: <http://localhost:4000/health/live>
-- Worker health: <http://localhost:4010/health/ready>
-- Grafana: <http://localhost:3001>
-- Prometheus: <http://localhost:9090>
-
-`pnpm dev` en la raíz ejecuta `scripts/dev.mjs`, que carga `.env` (o `.env.example` como fallback) antes de lanzar Turbo. Los scripts de cada app (`pnpm --filter @platform/api dev`) **no** cargan `.env` por sí mismos: exporta las variables o usa `node --env-file=.env` al ejecutarlos directamente.
-
-`dev-login` solo conoce los usuarios del store en memoria. Con `DATABASE_URL` (default de `.env`) hay que usar los UUID del seed o un login OIDC; ver `docs/architecture/identity-and-tenant-context.md`.
-
-Compose levanta solo infraestructura y exporters; las apps se ejecutan desde el workspace para acelerar el ciclo local. No hay servicios de API/web/worker en `docker-compose.yml`.
-
-## Comandos
-
-```bash
-pnpm dev                 # web, API y worker (tsx watch); carga .env desde la raíz
-pnpm build               # emite dist/ (api/worker) y .next/ (web)
-pnpm typecheck           # TypeScript en todos los paquetes
-pnpm lint                # ESLint + import/no-cycle + boundaries
-pnpm test:unit           # Vitest unitario; falla si no se ejecuta ningún test
-pnpm test:integration    # integración por workspace (requiere servicios)
-pnpm test:e2e            # Playwright (opt-in; instala navegador)
-pnpm format:check        # formato reproducible
-pnpm openapi:check       # valida OpenAPI 3.1 contra la tabla real de rutas Fastify; el hash es solo recordatorio
-node scripts/check-docs-links.mjs  # enlaces y rutas citadas en la documentación
-```
-
-### Docker (builds reproducibles)
-
-```bash
-docker build -f apps/api/Dockerfile -t platform-api:local .
-docker build -f apps/web/Dockerfile -t platform-web:local .
-docker build -f apps/worker/Dockerfile -t platform-worker:local .
-# web standalone requiere STANDALONE=1 (ya seteado en Dockerfile)
-```
-
-### PostgreSQL y aislamiento
-
-```bash
-pnpm --filter @platform/db migrate
-RUN_DB_INTEGRATION=1 pnpm --filter @platform/db test:integration
-pnpm --filter @platform/db backup --output .artifacts/db/platform-manual.dump
-pnpm --filter @platform/db restore:drill
-# Integración con containers efímeros (requiere Docker)
-pnpm --filter @platform/testing exec vitest --run  # usa withPostgres() si TESTCONTAINERS_DISABLED!=1
-```
-
-El runner toma `DATABASE_URL`, usa un advisory lock y registra cada archivo en `schema_migrations`. Las migraciones se separan en `schema/`, `data/` e `indexes/`; las de índices grandes se ejecutan fuera de transacción. El restore drill crea una base temporal, verifica filas, historial y RLS y la elimina al terminar.
-
-La aplicación usa `DATABASE_ROLE=platform_app`; autenticación/credenciales usan `platform_auth`; el worker usa `platform_worker` para el relay global. Los tres son roles `NOLOGIN` sin `SUPERUSER` ni `BYPASSRLS` (el worker usa `BYPASSRLS` solo para el relay y no sirve requests tenant). En producción el login debe poder asumir el rol correspondiente sin ser superusuario ni propietario de las tablas.
-
-### Contrato OpenAPI
-
-`pnpm openapi:check` es un gate de conformidad real:
-
-- construye la app Fastify con adaptadores en memoria (sin red) y compara cada método/ruta con `docs/api/openapi.yaml`; falla ante cualquier ruta documentada que no exista o cualquier ruta implementada sin documentar;
-- valida OpenAPI 3.1, `operationId` únicos, tags/descripciones, referencias internas y ausencia de `nullable`;
-- exige los esquemas `cookieAuth` (`platform_session`), `bearerAuth`, `apiKeyAuth` (`X-Api-Key`) y `webhookHmac`, y que toda operación protegida documente 401/403;
-- exige `Idempotency-Key` en `POST /v1/orders` y documenta el 202/400/401/404/409/503 del webhook de pagos;
-- imprime el hash de `docs/api/.openapi.hash` cuando cambia, solo como recordatorio de cambio intencional (no bloquea por sí mismo).
-
-La tabla de rutas se verifica también desde `apps/api/src/contract.test.ts`, que falla si la especificación y el runtime divergen y valida formas representativas de respuesta contra los esquemas. Los casos del propio gate viven en `scripts/check-openapi.test.mjs`.
-
-## Estructura
+## Repository layout
 
 ```text
-apps/web       Next.js UI, middleware de tenant y BFF (proxy server-side)
-apps/api       API HTTP versionada
-apps/worker    Procesos BullMQ, relay outbox y reconciliadores
-packages/auth  Contratos de identidad/autorización
-packages/config Configuración validada
-packages/contracts Esquemas HTTP y errores
-packages/db    Frontera de acceso a datos tenant-scoped y migraciones
-packages/domain Reglas de dominio, roles y estados
-packages/observability Correlation IDs y primitives de telemetría
-packages/testing Utilidades compartidas para tests
-docs/          Arquitectura, ADRs, contratos y runbooks
-infra/         Configuración local de observabilidad (K8s/Terraform pendientes)
+apps/web         Next.js UI, tenant middleware, and server-side BFF
+apps/api         Fastify API, auth, tenant context, and domain routes
+apps/worker      Outbox relay, BullMQ jobs, and reconcilers
+packages/auth    Identity and authorization contracts
+packages/config  Validated environment configuration
+packages/contracts HTTP schemas and error envelopes
+packages/db      Tenant-scoped data access, migrations, and seed
+packages/domain  Domain rules, roles, and state machines
+packages/observability Correlation IDs, logging, tracing, and metrics
+packages/testing Shared test helpers
+docs/            Architecture, ADRs, API contract, runbooks, and audits
+infra/           Local observability configuration
+scripts/         Dev runner, OpenAPI check, and docs link check
 ```
 
-## Principios de desarrollo
+## Status
 
-1. El contexto autenticado es la única fuente válida de `tenant_id`.
-2. Los repositories tenant-scoped reciben contexto explícito; no hay búsquedas globales por ID.
-3. PostgreSQL aplica una segunda barrera mediante RLS dentro de transacciones con `app.tenant_id`; la sesión se vincula con `app.user_id`.
-4. Toda operación con efectos repetibles debe definir idempotencia antes de entrar a producción.
-5. Un cambio que no tiene prueba de fallo, observabilidad y documentación no está terminado.
+This is a reference architecture in active development, not a supported production release. Expect breaking changes until a tagged release exists.
 
-## Documentación
+- The core flows are implemented and covered by unit and integration tests: tenant isolation, RBAC, invitations, audit, outbox, files, webhooks, and observability.
+- The reference domain modules are partial. Orders do not capture line items or prices, and order creation does not yet reserve inventory. The Stripe adapter has unit tests but has not been tested against the live Stripe API.
+- Production gaps are explicit: no KMS or Vault integration, no egress proxy, no Kubernetes or Terraform manifests, no automated backup or point-in-time recovery, and no CDN or antivirus scan for files.
+- The API `/metrics` endpoint checks `METRICS_TOKEN`. When the token is configured, a request without a matching Bearer token gets `403`; a production-like process without a token returns `503`. Token auth does not replace network restrictions: keep the endpoint on a private network or behind an allowlisted proxy.
+- CI evidence covers quality, unit, integration, security, Docker, and same-repository E2E. It does not cover a live payment provider, a real OIDC tenant, or a production cluster.
 
-- Índice: [`docs/README.md`](docs/README.md)
-- Demo para entrevista: [`docs/demo.md`](docs/demo.md)
-- Estado y evidencia: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md)
-- Seguridad: [`SECURITY.md`](SECURITY.md) y [`docs/threat-model.md`](docs/threat-model.md)
-- Runbooks: [`docs/runbooks/`](docs/runbooks/)
+The authoritative scope and task list for the current generalisation work is [IMPLEMENTATION_PLAN_2026-11-28.md](IMPLEMENTATION_PLAN_2026-11-28.md). The historical hardening audit is [docs/audit/2026-11-13-hardening.md](docs/audit/2026-11-13-hardening.md). The consolidated 2026-11-28 deep audit is being published as **docs/audit/2026-11-28-deep-audit.md** in the [audit directory](docs/audit/); until it lands, the implementation plan is the current source.
 
-## Seguridad
+## Documentation
 
-No pongas credenciales reales en `.env.example`, commits, logs o archivos de Compose. Para reportar una vulnerabilidad usa el canal privado definido en [`SECURITY.md`](SECURITY.md) antes de abrir un issue público.
+- [Documentation index](docs/README.md), currently mostly Spanish while English guides are added.
+- [Product tour and claims policy](docs/tour.md)
+- [System context](docs/architecture/system-context.md)
+- [Tenant isolation](docs/architecture/tenant-isolation.md)
+- [Identity and tenant context](docs/architecture/identity-and-tenant-context.md)
+- [Permissions matrix](docs/permissions-matrix.md)
+- [API contract](docs/api/README.md)
+- [Runbooks](docs/runbooks/)
+- [Roadmap](ROADMAP.md) and [changelog](CHANGELOG.md)
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Decisions are described in [GOVERNANCE.md](GOVERNANCE.md), and the current maintainers are listed in [MAINTAINERS.md](MAINTAINERS.md).
+
+## Security and support
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Do not open a public issue for a security report. Usage questions and support routes are in [SUPPORT.md](SUPPORT.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Francisco Cordero.
