@@ -39,3 +39,18 @@ export const sessionCookieName = 'platform_web_session';
 export const oidcStateCookieName = 'platform_web_oidc_state';
 
 export const maxUploadBytes = 10 * 1024 * 1024;
+
+/** Product name shown in the shell, login and metadata. */
+export const appName = (process.env.APP_NAME ?? 'Platform').trim() || 'Platform';
+
+/** Support contact rendered in error/empty states when configured. */
+export const supportEmail = process.env.SUPPORT_EMAIL?.trim() || null;
+
+/**
+ * Shared secret used by middleware to sign the tenant headers that the BFF
+ * forwards upstream. In production it must be set; in local development a
+ * well-known fallback keeps the single-origin flow working.
+ */
+export const internalTenantSecret =
+  process.env.INTERNAL_TENANT_SECRET?.trim() ||
+  (isProduction ? undefined : 'local-development-tenant-proof');

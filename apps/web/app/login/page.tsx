@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 import { Alert } from '@/components/feedback';
 import { SubmitButton } from '@/components/submit-button';
 import { getAuthMe } from '@/lib/api';
-import { allowDevLogin } from '@/lib/config';
+import { allowDevLogin, appName } from '@/lib/config';
 import { getTenantRequest } from '@/lib/context';
 import { firstParam, type SearchParams } from '@/lib/page-params';
 import { readSessionToken } from '@/lib/session';
@@ -49,7 +49,7 @@ export default async function LoginPage({
   return (
     <main id="main" className="auth-page" tabIndex={-1}>
       <div className="auth-card">
-        <p className="eyebrow">Operations Hub</p>
+        <p className="eyebrow">{appName}</p>
         <h1>Entrar en {label}</h1>
         <p className="muted">
           Organización <span className="mono">{tenant.slug}</span>. La sesión se guarda en una
