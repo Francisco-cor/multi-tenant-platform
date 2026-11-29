@@ -14,3 +14,8 @@ labels: enhancement
 ## Criterios de aceptación
 
 ## Impacto en datos, jobs y migraciones
+
+## Versión y contexto
+
+- Versión o commit:
+- Módulos afectados (API, web, worker, packages, infra):

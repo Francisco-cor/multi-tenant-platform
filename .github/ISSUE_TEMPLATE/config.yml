@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Francisco-cor/multi-tenant-platform/security/advisories/new
+    about: Report vulnerabilities privately through GitHub Security Advisories. Do not open a public issue; a security email address is not published yet.
+  - name: Support and usage questions
+    url: https://github.com/Francisco-cor/multi-tenant-platform/blob/main/SUPPORT.md
+    about: Read the support guide to find the right issue template and reporting channel.
+  - name: Contributing guide
+    url: https://github.com/Francisco-cor/multi-tenant-platform/blob/main/CONTRIBUTING.md
+    about: Development setup, required checks, commit conventions, and review expectations.
