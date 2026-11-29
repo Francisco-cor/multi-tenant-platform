@@ -65,6 +65,12 @@ import {
   setCorrelationPatch,
 } from '@platform/observability';
 import {
+  createEmailAdapter,
+  NoopEmailAdapter,
+  renderInvitationEmail,
+  type EmailAdapter,
+} from '@platform/notifications';
+import {
   buildCacheKey,
   buildCachePrefix,
   CACHE_TTLS,
@@ -390,6 +396,7 @@ interface TenantContext extends SessionAuth {
 
 interface AppOptions {
   store?: IdentityStore;
+  emailAdapter?: EmailAdapter;
   /** Explicit security posture; production-like enables Secure cookies/HSTS/CSRF. */
   productionLike?: boolean;
   inventoryStore?: InventoryStore;
@@ -671,6 +678,9 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   if (productionLike && !options.rateLimiter && !process.env.REDIS_URL) {
     throw new Error('redis_rate_limiter_required_in_production_like');
   }
+  const emailAdapter: EmailAdapter = options.emailAdapter ?? createEmailAdapter(process.env);
+  const webPublicUrl = process.env.WEB_PUBLIC_URL ?? 'http://app.localhost:3000';
+  const appName = process.env.APP_NAME ?? 'Platform';
   const store: IdentityStore = options.store ?? new InMemoryIdentityStore(true);
   const inventoryStore: InventoryStore =
     options.inventoryStore ??
@@ -854,9 +864,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   registerSecurity(app, {
     baseDomain,
-    webPublicUrl: process.env.WEB_PUBLIC_URL ?? 'http://app.localhost:3000',
+    webPublicUrl,
     allowedOrigins,
     requireHttps: productionLike,
+  });
+  app.addHook('onClose', async () => {
+    await emailAdapter.close?.();
   });
 
   app.addHook('preParsing', async (request, _reply, payload) => {
@@ -1945,6 +1958,28 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       }),
     );
     await invalidateCache(context.tenantId, 'members');
+    if (!(emailAdapter instanceof NoopEmailAdapter)) {
+      try {
+        const rendered = renderInvitationEmail({
+          appName,
+          organizationName: context.organization.name,
+          role: created.invitation.role,
+          inviteUrl: `${webPublicUrl.replace(/\/+$/, '')}/invitations/${encodeURIComponent(created.rawToken)}`,
+          expiresAt: created.invitation.expiresAt,
+        });
+        await emailAdapter.send({
+          to: created.invitation.email,
+          subject: rendered.subject,
+          text: rendered.text,
+          ...(rendered.html ? { html: rendered.html } : {}),
+        });
+      } catch {
+        request.log.warn(
+          { invitationId: created.invitation.id },
+          'invitation_email_delivery_failed',
+        );
+      }
+    }
     return reply.status(201).send({
       invitation: {
         id: created.invitation.id,

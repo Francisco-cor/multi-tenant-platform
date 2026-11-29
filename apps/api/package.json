@@ -20,6 +20,7 @@
     "@platform/contracts": "workspace:*",
     "@platform/db": "workspace:*",
     "@platform/domain": "workspace:*",
+    "@platform/notifications": "workspace:*",
     "@platform/observability": "workspace:*",
     "fastify": "^5.12.8",
     "ioredis": "^5.11.1",
