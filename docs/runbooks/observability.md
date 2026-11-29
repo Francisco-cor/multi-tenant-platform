@@ -99,7 +99,7 @@ Ver `infra/prometheus/alerts.yml` completo (alertas de valores y de liveness). C
 - `/metrics` exige `Authorization: Bearer`:
   - API: `METRICS_TOKEN`.
   - Worker: `WORKER_METRICS_TOKEN`.
-  - Prometheus: `METRICS_TOKEN_FILE`, montado read-only en `/etc/prometheus/metrics-token` (por defecto `infra/prometheus/metrics-token.example`; copiarlo a `infra/prometheus/metrics-token`, que está en `.gitignore`).
+  - Prometheus: `METRICS_TOKEN_FILE`, montado read-only en `/etc/prometheus/metrics-token` (por defecto `infra/prometheus/metrics-token.example`; copiarlo a infra/prometheus/metrics-token, que está en `.gitignore`).
   - Los tres valores deben coincidir; si no, el scrape responde 401 y se dispara `ApiDown`/`WorkerDown`.
 
 ## 3. Health checks (liveness/readiness/startup)
