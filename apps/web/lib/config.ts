@@ -1,5 +1,7 @@
 /** Server-only configuration. Never import from a client component. */
 
+import { ALL_LOCALES, FALLBACK_LOCALE, isLocale, type Locale } from './i18n';
+
 export const tenantBaseDomain = (process.env.TENANT_BASE_DOMAIN ?? 'app.localhost')
   .trim()
   .toLowerCase()
@@ -45,6 +47,35 @@ export const appName = (process.env.APP_NAME ?? 'Platform').trim() || 'Platform'
 
 /** Support contact rendered in error/empty states when configured. */
 export const supportEmail = process.env.SUPPORT_EMAIL?.trim() || null;
+
+/**
+ * UI locales. The catalog lives in `lib/i18n.ts`; an unknown or empty
+ * configuration falls back to every compiled locale so a typo never locks the
+ * interface to a language without messages.
+ */
+const configuredLocales = (process.env.SUPPORTED_LOCALES ?? '')
+  .split(',')
+  .map((locale) => locale.trim().toLowerCase())
+  .filter(isLocale);
+const uniqueLocales = Array.from(new Set(configuredLocales));
+
+export const supportedLocales: readonly Locale[] =
+  uniqueLocales.length > 0 ? uniqueLocales : ALL_LOCALES;
+
+const requestedDefaultLocale = process.env.DEFAULT_LOCALE?.trim().toLowerCase();
+export const defaultLocale: Locale =
+  requestedDefaultLocale &&
+  isLocale(requestedDefaultLocale) &&
+  supportedLocales.includes(requestedDefaultLocale)
+    ? requestedDefaultLocale
+    : supportedLocales.includes(FALLBACK_LOCALE)
+      ? FALLBACK_LOCALE
+      : (supportedLocales[0] ?? FALLBACK_LOCALE);
+
+export const localeCookieName = 'platform_locale';
+
+/** Same-tab return path carried across the OIDC redirect. */
+export const returnToCookieName = 'platform_web_return_to';
 
 /**
  * Shared secret used by middleware to sign the tenant headers that the BFF

@@ -2,31 +2,36 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { redirect } from 'next/navigation';
 import { Alert } from '@/components/feedback';
+import { LocaleSwitcher } from '@/components/locale-switcher';
 import { SubmitButton } from '@/components/submit-button';
 import { getAuthMe } from '@/lib/api';
 import { allowDevLogin, appName } from '@/lib/config';
 import { getTenantRequest } from '@/lib/context';
+import type { MessageKey } from '@/lib/i18n';
+import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
+import { safeNextPath } from '@/lib/redirect';
 import { readSessionToken } from '@/lib/session';
 import { tenantLabel } from '@/lib/tenant';
 
-export const metadata: Metadata = {
-  title: 'Iniciar sesión',
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getLocaleContext();
+  return { title: t('login.title') };
+}
 
-const ERRORS: Record<string, string> = {
-  session_expired: 'Tu sesión caducó. Vuelve a iniciar sesión.',
-  not_member: 'Tu usuario no pertenece a esta organización.',
-  dev_login_disabled: 'El acceso de desarrollo está desactivado en este entorno.',
-  csrf: 'La solicitud no procedía del formulario de la aplicación.',
-  tenant_required: 'La dirección no incluye una organización válida.',
-  tenant_invalid: 'La organización solicitada no es válida.',
-  switch_forbidden: 'No perteneces a esa organización.',
-  switch_failed: 'No se pudo cambiar de organización. Inténtalo de nuevo.',
-  user_required: 'Indica un usuario para continuar.',
-  login_failed: 'No se pudo iniciar sesión. Revisa el usuario e inténtalo de nuevo.',
-  oidc_unavailable: 'El proveedor de identidad no está configurado en este entorno.',
-  oidc_failed: 'El proveedor de identidad no completó el inicio de sesión.',
+const ERROR_KEYS: Record<string, MessageKey> = {
+  session_expired: 'login.error.session_expired',
+  not_member: 'login.error.not_member',
+  dev_login_disabled: 'login.error.dev_login_disabled',
+  csrf: 'login.error.csrf',
+  tenant_required: 'login.error.tenant_required',
+  tenant_invalid: 'login.error.tenant_invalid',
+  switch_forbidden: 'login.error.switch_forbidden',
+  switch_failed: 'login.error.switch_failed',
+  user_required: 'login.error.user_required',
+  login_failed: 'login.error.login_failed',
+  oidc_unavailable: 'login.error.oidc_unavailable',
+  oidc_failed: 'login.error.oidc_failed',
 };
 
 export default async function LoginPage({
@@ -34,44 +39,48 @@ export default async function LoginPage({
 }: {
   searchParams: SearchParams;
 }): Promise<ReactNode> {
-  const { tenant } = await getTenantRequest();
+  const [{ tenant }, { t }] = await Promise.all([getTenantRequest(), getLocaleContext()]);
+  const next = safeNextPath(await firstParam(searchParams, 'next'));
   const token = await readSessionToken();
   if (token) {
     const me = await getAuthMe(token).catch(() => null);
     if (me?.organizations.some((organization) => organization.slug === tenant.slug)) {
-      redirect('/');
+      redirect(next ?? '/');
     }
   }
 
   const error = await firstParam(searchParams, 'error');
+  const errorKey = error ? ERROR_KEYS[error] : undefined;
   const label = tenantLabel(tenant.slug);
+  const nextField = next ? <input type="hidden" name="next" value={next} /> : null;
 
   return (
     <main id="main" className="auth-page" tabIndex={-1}>
       <div className="auth-card">
         <p className="eyebrow">{appName}</p>
-        <h1>Entrar en {label}</h1>
-        <p className="muted">
-          Organización <span className="mono">{tenant.slug}</span>. La sesión se guarda en una
-          cookie HttpOnly en este dominio; el navegador nunca recibe el token de la API.
-        </p>
+        <h1>{t('login.heading', { tenant: label })}</h1>
+        <p className="muted">{t('login.description', { slug: tenant.slug })}</p>
 
         {error ? (
-          <Alert tone="error" title="No se pudo iniciar sesión">
-            {ERRORS[error] ?? 'Se produjo un error inesperado.'}
+          <Alert tone="error" title={t('login.errorTitle')}>
+            {errorKey ? t(errorKey) : t('login.unexpectedError')}
           </Alert>
         ) : null}
 
-        <a className="button" href="/api/auth/oidc/start">
-          Continuar con SSO (OIDC)
+        <a
+          className="button"
+          href={`/api/auth/oidc/start${next ? `?next=${encodeURIComponent(next)}` : ''}`}
+        >
+          {t('login.sso')}
         </a>
 
         {allowDevLogin ? (
           <>
-            <div className="divider">o acceso de desarrollo</div>
+            <div className="divider">{t('login.devDivider')}</div>
             <form action="/api/auth/login" method="post" className="stack-sm">
+              {nextField}
               <div className="field">
-                <label htmlFor="dev-user">Usuario de desarrollo</label>
+                <label htmlFor="dev-user">{t('login.devUser')}</label>
                 <input
                   id="dev-user"
                   name="userId"
@@ -87,22 +96,18 @@ export default async function LoginPage({
                   <option value="user-contoso-only">Contoso Owner (contoso owner)</option>
                 </datalist>
                 <span id="dev-user-hint" className="field-hint">
-                  Solo disponible con <span className="mono">ALLOW_DEV_LOGIN=1</span> fuera de
-                  producción.
+                  {t('login.devHint')}
                 </span>
               </div>
-              <SubmitButton pendingLabel="Entrando…">Entrar</SubmitButton>
+              <SubmitButton pendingLabel={t('login.pending')}>{t('login.submit')}</SubmitButton>
             </form>
           </>
         ) : (
-          <p className="muted small section">
-            El acceso de desarrollo está desactivado. Usa el proveedor de identidad configurado.
-          </p>
+          <p className="muted small section">{t('login.devDisabled')}</p>
         )}
 
-        <p className="muted small section">
-          ¿No es tu organización? Comprueba el subdominio: cada organización usa su propio host.
-        </p>
+        <p className="muted small section">{t('login.notYourOrganization')}</p>
+        <LocaleSwitcher className="locale-switcher section" />
       </div>
     </main>
   );

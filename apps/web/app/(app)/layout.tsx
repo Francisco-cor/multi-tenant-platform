@@ -1,22 +1,28 @@
 import type { ReactNode } from 'react';
+import { LocaleSwitcher } from '@/components/locale-switcher';
 import { NavLink } from '@/components/nav-link';
 import { RoleBadge } from '@/components/badges';
 import { getPageContext } from '@/lib/context';
 import { appName } from '@/lib/config';
 import { brandInitials } from '@/lib/branding';
+import type { MessageKey } from '@/lib/i18n';
+import { getLocaleContext } from '@/lib/locale';
 import { hasPermission, type Permission } from '@/lib/permissions';
 
-const NAV: Array<{ href: string; label: string; permission?: Permission }> = [
-  { href: '/', label: 'Panel' },
-  { href: '/branches', label: 'Sucursales', permission: 'branches:read' },
-  { href: '/orders', label: 'Pedidos', permission: 'orders:read' },
-  { href: '/inventory', label: 'Inventario', permission: 'inventory:read' },
-  { href: '/files', label: 'Archivos', permission: 'files:read' },
-  { href: '/members', label: 'Miembros', permission: 'members:read' },
+const NAV: Array<{ href: string; labelKey: MessageKey; permission?: Permission }> = [
+  { href: '/', labelKey: 'shell.nav.dashboard' },
+  { href: '/branches', labelKey: 'shell.nav.branches', permission: 'branches:read' },
+  { href: '/orders', labelKey: 'shell.nav.orders', permission: 'orders:read' },
+  { href: '/inventory', labelKey: 'shell.nav.inventory', permission: 'inventory:read' },
+  { href: '/files', labelKey: 'shell.nav.files', permission: 'files:read' },
+  { href: '/members', labelKey: 'shell.nav.members', permission: 'members:read' },
 ];
 
 export default async function AppLayout({ children }: { children: ReactNode }): Promise<ReactNode> {
-  const { context, me, tenant } = await getPageContext();
+  const [{ context, me, tenant }, { t }] = await Promise.all([
+    getPageContext(),
+    getLocaleContext(),
+  ]);
   const principal = { permissions: context.permissions };
   const links = NAV.filter((item) => !item.permission || hasPermission(principal, item.permission));
   const organization = context.organization;
@@ -46,7 +52,7 @@ export default async function AppLayout({ children }: { children: ReactNode }): 
                   method="post"
                 >
                   <label className="small" htmlFor="organization-switch">
-                    Organización
+                    {t('shell.organization')}
                   </label>
                   <select id="organization-switch" name="slug" defaultValue={organization.slug}>
                     {me.organizations.map((candidate) => (
@@ -56,26 +62,26 @@ export default async function AppLayout({ children }: { children: ReactNode }): 
                     ))}
                   </select>
                   <button type="submit" className="button button-secondary">
-                    Cambiar
+                    {t('shell.switch')}
                   </button>
                 </form>
               ) : null}
               <div className="small">
-                <span className="muted">Sesión: </span>
+                <span className="muted">{t('shell.session')} </span>
                 {context.user.displayName}
                 <RoleBadge role={context.membership.role} />
               </div>
               <form action="/api/auth/logout" method="post">
                 <button type="submit" className="button button-secondary">
-                  Cerrar sesión
+                  {t('shell.logout')}
                 </button>
               </form>
             </div>
           </div>
-          <nav className="nav" aria-label="Navegación principal">
+          <nav className="nav" aria-label={t('shell.primaryNavigation')}>
             {links.map((item) => (
               <NavLink key={item.href} href={item.href}>
-                {item.label}
+                {t(item.labelKey)}
               </NavLink>
             ))}
           </nav>
@@ -87,11 +93,14 @@ export default async function AppLayout({ children }: { children: ReactNode }): 
       </main>
 
       <footer className="site-footer">
-        <div className="container">
+        <div className="container footer-inner">
           <p>
-            <span className="mono">{tenant.host}</span> · {organization.name} · Los permisos se
-            verifican en la API en cada solicitud.
+            {t('shell.footer', {
+              host: tenant.host,
+              organization: organization.name,
+            })}
           </p>
+          <LocaleSwitcher />
         </div>
       </footer>
     </div>

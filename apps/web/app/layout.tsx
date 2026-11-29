@@ -1,12 +1,15 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
+import type { ReactNode } from 'react';
 import { appName, tenantBaseDomain } from '@/lib/config';
 import { documentTitle, documentTitleTemplate } from '@/lib/branding';
+import { getLocaleContext } from '@/lib/locale';
 import { tenantLabel } from '@/lib/tenant';
 import './globals.css';
 
 export async function generateMetadata(): Promise<Metadata> {
   const requestHeaders = await headers();
+  const { t } = await getLocaleContext();
   const slug = requestHeaders.get('x-tenant-slug');
   const label = slug ? tenantLabel(slug) : null;
   const base = process.env.WEB_PUBLIC_URL ?? `http://${tenantBaseDomain}:3000`;
@@ -16,8 +19,7 @@ export async function generateMetadata(): Promise<Metadata> {
       default: documentTitle(appName, label),
       template: documentTitleTemplate(appName, label),
     },
-    description:
-      'Multi-tenant SaaS platform: organizations, members, orders, inventory, files and audit.',
+    description: t('meta.description'),
     applicationName: appName,
     robots: { index: false, follow: false },
     icons: { icon: '/favicon.svg' },
@@ -25,18 +27,21 @@ export async function generateMetadata(): Promise<Metadata> {
       type: 'website',
       siteName: appName,
       title: documentTitle(appName, label),
-      description: 'Multi-tenant operations with per-organization isolation.',
+      description: t('meta.socialDescription'),
     },
     formatDetection: { telephone: false, email: false, address: false },
   };
 }
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({
+  children,
+}: Readonly<{ children: ReactNode }>): Promise<ReactNode> {
+  const { locale, t } = await getLocaleContext();
   return (
-    <html lang="es">
+    <html lang={locale}>
       <body>
         <a className="skip-link" href="#main">
-          Saltar al contenido principal
+          {t('shell.skipToContent')}
         </a>
         {children}
       </body>
