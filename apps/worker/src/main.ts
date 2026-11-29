@@ -1,5 +1,5 @@
 import { rm, writeFile } from 'node:fs/promises';
-import { loadWorkerEnvironment } from '@platform/config';
+import { isProductionLike, loadWorkerEnvironment } from '@platform/config';
 import { createDatabase, sql, type DatabaseHandle } from '@platform/db';
 import { metrics, createLogger, initTracing } from '@platform/observability';
 import { createWorkerProcessor } from './consumer.js';
@@ -107,7 +107,7 @@ async function bootstrap(): Promise<void> {
   const dbUrl = environment.DATABASE_URL;
   const redisUrl = environment.REDIS_URL;
   if (!dbUrl || !redisUrl) {
-    if (environment.NODE_ENV === 'production') {
+    if (isProductionLike(environment.SECURITY_PROFILE)) {
       throw new Error('worker_database_and_redis_required');
     }
     logger.info({ status: 'idle', reason: 'no DATABASE_URL' }, 'worker_started');

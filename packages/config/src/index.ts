@@ -9,6 +9,8 @@ const WEBHOOK_SECRET_FORMAT_VERSION = 'v1';
 
 const environmentSchemaBase = z.object({
   NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
+  /** Explicit security posture. Derived from NODE_ENV when omitted; unknown values fail closed. */
+  SECURITY_PROFILE: z.enum(['development', 'staging', 'production']).optional(),
   API_HOST: z.string().default('0.0.0.0'),
   API_PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
   TENANT_BASE_DOMAIN: z
@@ -103,8 +105,13 @@ const environmentSchemaBase = z.object({
 export const PRODUCTION_LIKE_ENVIRONMENTS = ['staging', 'production'] as const;
 export const DEPLOYED_ENVIRONMENTS = PRODUCTION_LIKE_ENVIRONMENTS;
 
-export function isProductionLike(nodeEnv: string | undefined): boolean {
-  return nodeEnv === 'staging' || nodeEnv === 'production';
+export function isProductionLike(value: string | undefined): boolean {
+  // Fail closed: only the two explicit local profiles downgrade security.
+  // Anything else (staging, production, a typo, or an unset value) is treated
+  // as deployed, so a missing/unknown NODE_ENV cannot silently disable Secure
+  // cookies, CSRF, HSTS or the persistent OIDC state guard.
+  if (value === 'development' || value === 'test') return false;
+  return true;
 }
 
 export function isDeployed(nodeEnv: string | undefined): boolean {
@@ -142,7 +149,18 @@ function isPlaceholderSecret(value: string | undefined): boolean {
 }
 
 export const environmentSchema = environmentSchemaBase.superRefine((value, ctx) => {
-  if (!isProductionLike(value.NODE_ENV)) return;
+  if (value.SESSION_COOKIE_DOMAIN) {
+    const baseDomain = value.TENANT_BASE_DOMAIN.toLowerCase();
+    const cookieDomain = value.SESSION_COOKIE_DOMAIN.toLowerCase();
+    if (cookieDomain !== baseDomain && !cookieDomain.endsWith(`.${baseDomain}`)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['SESSION_COOKIE_DOMAIN'],
+        message: 'session_cookie_domain_must_match_tenant_base_domain',
+      });
+    }
+  }
+  if (!isProductionLike(value.SECURITY_PROFILE ?? value.NODE_ENV)) return;
 
   const required: Array<keyof typeof value> = [
     'DATABASE_URL',
@@ -268,6 +286,7 @@ export type Environment = z.infer<typeof environmentSchema>;
 export const workerEnvironmentSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
+    SECURITY_PROFILE: z.enum(['development', 'staging', 'production']).optional(),
     DATABASE_URL: z.string().url().optional(),
     DATABASE_ROLE: z
       .string()
@@ -296,7 +315,7 @@ export const workerEnvironmentSchema = z
     OTEL_EXPORTER_OTLP_ENDPOINT: z.string().url().optional(),
   })
   .superRefine((value, ctx) => {
-    if (value.NODE_ENV !== 'production') return;
+    if (!isProductionLike(value.SECURITY_PROFILE ?? value.NODE_ENV)) return;
     const required: Array<keyof typeof value> = [
       'DATABASE_URL',
       'REDIS_URL',
@@ -344,12 +363,20 @@ export const workerEnvironmentSchema = z
 
 export type WorkerEnvironment = z.infer<typeof workerEnvironmentSchema>;
 
+function deriveSecurityProfile(source: NodeJS.ProcessEnv): 'development' | 'staging' | 'production' {
+  if (source.SECURITY_PROFILE) return source.SECURITY_PROFILE as 'development' | 'staging' | 'production';
+  if (source.NODE_ENV === 'development' || source.NODE_ENV === 'test') return 'development';
+  if (source.NODE_ENV === 'staging') return 'staging';
+  // Unset or unknown NODE_ENV: fail closed as production.
+  return 'production';
+}
+
 export function loadEnvironment(source: NodeJS.ProcessEnv = process.env): Environment {
-  return environmentSchema.parse(source);
+  return environmentSchema.parse({ ...source, SECURITY_PROFILE: deriveSecurityProfile(source) });
 }
 
 export function loadWorkerEnvironment(source: NodeJS.ProcessEnv = process.env): WorkerEnvironment {
-  return workerEnvironmentSchema.parse(source);
+  return workerEnvironmentSchema.parse({ ...source, SECURITY_PROFILE: deriveSecurityProfile(source) });
 }
 
 function decodeWebhookSecretKey(keyMaterial: string): Buffer {
