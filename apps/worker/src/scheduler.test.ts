@@ -1,13 +1,20 @@
-import { describe, expect, it } from 'vitest';
-import { InMemoryQueueFactory } from './queues.js';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { InMemoryQueue, InMemoryQueueFactory } from './queues.js';
 import { startMaintenanceScheduler } from './scheduler.js';
+import { workerMetrics } from './worker-metrics.js';
+
+const fixedNow = () => 1_800_000_000_000;
+
+beforeEach(() => {
+  workerMetrics.reset();
+});
 
 describe('maintenance scheduler', () => {
   it('enqueues deterministic global jobs and skips unconfigured payment reconciliation', async () => {
     const factory = new InMemoryQueueFactory();
     const scheduler = startMaintenanceScheduler(factory, {
       startImmediately: false,
-      now: () => 1_800_000_000_000,
+      now: fixedNow,
       paymentProviderConfigured: false,
     });
 
@@ -39,6 +46,7 @@ describe('maintenance scheduler', () => {
     await broken.runNow();
     broken.stop();
     expect(ticks).toEqual([false]);
+    expect(workerMetrics.getCounter('maintenance_enqueue_failures_total')).toBe(4);
 
     const healthy = startMaintenanceScheduler(new InMemoryQueueFactory(), {
       startImmediately: false,
@@ -48,5 +56,50 @@ describe('maintenance scheduler', () => {
     await healthy.runNow();
     healthy.stop();
     expect(ticks).toEqual([false, true]);
+  });
+
+  it('replaces a failed window with a fresh deterministic id and stops at the retry limit (F4)', async () => {
+    const factory = new InMemoryQueueFactory();
+    const queue = factory.getQueue('generic') as InMemoryQueue;
+    const scheduler = startMaintenanceScheduler(factory, {
+      startImmediately: false,
+      now: fixedNow,
+      paymentProviderConfigured: false,
+    });
+    const gc = () =>
+      factory.getJobs('generic').filter((job) => job.payload.eventType === 'maintenance.gc_files');
+
+    await scheduler.runNow();
+    const original = gc()[0];
+    expect(original).toBeDefined();
+    expect(queue.markFailed(original!.jobId)).toBe(true);
+
+    await scheduler.runNow();
+    expect(gc().map((job) => job.jobId)).toEqual([original!.jobId, `${original!.jobId}-r1`]);
+    expect(workerMetrics.getCounter('maintenance_task_failed_total')).toBe(1);
+
+    // A waiting retry already owns the window: no duplicate enqueue.
+    await scheduler.runNow();
+    expect(gc()).toHaveLength(2);
+
+    // Each failed retry advances the deterministic generation.
+    expect(queue.markFailed(`${original!.jobId}-r1`)).toBe(true);
+    await scheduler.runNow();
+    expect(queue.markFailed(`${original!.jobId}-r2`)).toBe(true);
+    await scheduler.runNow();
+    expect(gc().map((job) => job.jobId)).toEqual([
+      original!.jobId,
+      `${original!.jobId}-r1`,
+      `${original!.jobId}-r2`,
+      `${original!.jobId}-r3`,
+    ]);
+    expect(workerMetrics.getCounter('maintenance_task_failed_total')).toBe(3);
+
+    // The retry limit is enforced: no -r4 is enqueued for the same window.
+    expect(queue.markFailed(`${original!.jobId}-r3`)).toBe(true);
+    await scheduler.runNow();
+    expect(gc()).toHaveLength(4);
+    expect(workerMetrics.getCounter('maintenance_task_failed_total')).toBe(4);
+    scheduler.stop();
   });
 });

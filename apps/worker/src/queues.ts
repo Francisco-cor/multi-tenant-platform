@@ -29,12 +29,40 @@ export interface QueueAddResult {
   accepted: boolean;
 }
 
+/** State of an existing job, used by the maintenance scheduler to replace failures. */
+export type QueueJobState =
+  | 'waiting'
+  | 'active'
+  | 'delayed'
+  | 'completed'
+  | 'failed'
+  | 'unknown';
+
+export interface QueueJobSnapshot {
+  state: QueueJobState;
+}
+
 export interface QueueAdapter {
   name: QueueName;
   add(payload: JobPayload, opts?: QueueAddOptions): Promise<QueueAddResult>;
   /** Remove a job in any state. Returns false when it does not exist. */
   remove(jobId: string): Promise<boolean>;
+  /** Inspect a job; adapters without state support may omit this. */
+  getJobState?(jobId: string): Promise<QueueJobSnapshot | null>;
   close(): Promise<void>;
+}
+
+function normalizeQueueState(state: string): QueueJobState {
+  switch (state) {
+    case 'waiting':
+    case 'active':
+    case 'delayed':
+    case 'completed':
+    case 'failed':
+      return state;
+    default:
+      return 'unknown';
+  }
 }
 
 export interface WorkerAdapter {
@@ -81,6 +109,7 @@ export class InMemoryQueue implements QueueAdapter {
     payload: JobPayload;
     opts?: QueueAddOptions | undefined;
     jobId: string;
+    state: QueueJobState;
   }> = [];
   private readonly seen = new Set<string>();
 
@@ -94,7 +123,7 @@ export class InMemoryQueue implements QueueAdapter {
     if (this.seen.has(jobId)) return { jobId, accepted: false };
     this.seen.add(jobId);
     const storedOpts: QueueAddOptions | undefined = opts ? { ...opts } : undefined;
-    this.jobs.push({ payload, opts: storedOpts, jobId });
+    this.jobs.push({ payload, opts: storedOpts, jobId, state: 'waiting' });
     return { jobId, accepted: true };
   }
 
@@ -103,6 +132,19 @@ export class InMemoryQueue implements QueueAdapter {
     this.seen.delete(jobId);
     if (index < 0) return false;
     this.jobs.splice(index, 1);
+    return true;
+  }
+
+  async getJobState(jobId: string): Promise<QueueJobSnapshot | null> {
+    const job = this.jobs.find((candidate) => candidate.jobId === jobId);
+    return job ? { state: job.state } : null;
+  }
+
+  /** Test helper: simulate a job that exhausted its attempts. */
+  markFailed(jobId: string): boolean {
+    const job = this.jobs.find((candidate) => candidate.jobId === jobId);
+    if (!job) return false;
+    job.state = 'failed';
     return true;
   }
 
@@ -117,7 +159,7 @@ export class InMemoryQueue implements QueueAdapter {
       opts?.jobId ??
       deterministicJobId(payload.tenantId, payload.aggregateId, payload.eventType, payload.eventId);
     const storedOpts: QueueAddOptions | undefined = opts ? { ...opts } : undefined;
-    this.jobs.push({ payload, opts: storedOpts, jobId });
+    this.jobs.push({ payload, opts: storedOpts, jobId, state: 'waiting' });
     return { jobId, accepted: true };
   }
 }
@@ -224,6 +266,15 @@ export async function createBullMqFactory(redisUrl: string): Promise<QueueFactor
           } catch {
             // Active/locked jobs cannot be removed; caller can still enqueue a fresh id.
             return false;
+          }
+        },
+        async getJobState(jobId: string): Promise<QueueJobSnapshot | null> {
+          try {
+            const job = await q.getJob(jobId);
+            if (!job) return null;
+            return { state: normalizeQueueState(await job.getState()) };
+          } catch {
+            return null;
           }
         },
         async close(): Promise<void> {
