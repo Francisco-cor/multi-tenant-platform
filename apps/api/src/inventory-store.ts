@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { sql, writeOutboxEvent } from '@platform/db';
 import { createDatabase, withTenantTransaction, type DatabaseHandle } from '@platform/db';
 import type { StoreTenantContext } from './identity-store.js';
+import {
+  decodePageCursor,
+  encodePageCursor,
+  isAfterCursor,
+} from './pagination.js';
 
 export interface ProductRecord {
   [key: string]: unknown;
@@ -29,6 +34,7 @@ export interface ReservationRecord {
   quantity: number;
   status: 'active' | 'released' | 'consumed' | 'expired';
   expiresAt: number;
+  createdAt: number;
   createdBy: string;
   correlationId: string;
 }
@@ -58,7 +64,10 @@ export interface InventoryStore {
     branchId: string,
     productId: string,
   ): Promise<StockRecord | null>;
-  listReservations(context: StoreTenantContext): Promise<ReservationRecord[]>;
+  listReservations(
+    context: StoreTenantContext,
+    opts?: { limit?: number; cursor?: string },
+  ): Promise<{ items: ReservationRecord[]; nextCursor: string | null }>;
   listStock(
     context: StoreTenantContext,
     branchId: string,
@@ -159,8 +168,25 @@ export class InMemoryInventoryStore implements InventoryStore {
     return this.stock.get(this.key(context.tenantId, branchId, productId)) ?? null;
   }
 
-  async listReservations(context: StoreTenantContext): Promise<ReservationRecord[]> {
-    return [...this.reservations.values()].filter((r) => r.tenantId === context.tenantId);
+  async listReservations(
+    context: StoreTenantContext,
+    opts: { limit?: number; cursor?: string } = {},
+  ): Promise<{ items: ReservationRecord[]; nextCursor: string | null }> {
+    const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100);
+    const cursor = decodePageCursor(opts.cursor);
+    const all = [...this.reservations.values()]
+      .filter((reservation) => reservation.tenantId === context.tenantId)
+      .sort((a, b) =>
+        a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt - a.createdAt,
+      );
+    const afterCursor = cursor ? all.filter((reservation) => isAfterCursor(reservation, cursor)) : all;
+    const items = afterCursor.slice(0, limit);
+    const last = items[items.length - 1];
+    const nextCursor =
+      afterCursor.length > limit && last
+        ? encodePageCursor({ createdAt: last.createdAt, id: last.id })
+        : null;
+    return { items, nextCursor };
   }
 
   async listStock(
@@ -246,6 +272,7 @@ export class InMemoryInventoryStore implements InventoryStore {
       quantity: input.quantity,
       status: 'active',
       expiresAt: Date.now() + (input.expiresInMs ?? DEFAULT_RESERVATION_TTL_MS),
+      createdAt: Date.now(),
       createdBy: input.createdBy,
       correlationId: input.correlationId,
     };
@@ -346,15 +373,36 @@ export class PersistentInventoryStore implements InventoryStore {
     });
   }
 
-  async listReservations(context: StoreTenantContext): Promise<ReservationRecord[]> {
+  async listReservations(
+    context: StoreTenantContext,
+    opts: { limit?: number; cursor?: string } = {},
+  ): Promise<{ items: ReservationRecord[]; nextCursor: string | null }> {
+    const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100);
+    const cursor = decodePageCursor(opts.cursor);
+    const before = cursor
+      ? sql`and (created_at, id) < (to_timestamp(${cursor.createdAt} / 1000.0), ${cursor.id}::uuid)`
+      : sql``;
     return withTenantTransaction(this.db, context, async (tx) => {
       const rows = await tx.execute<ReservationRecord>(sql`
-        select id, tenant_id as "tenantId", branch_id as "branchId", product_id as "productId", quantity, status, extract(epoch from expires_at)*1000 as "expiresAt", created_by as "createdBy", order_id as "orderId"
+        select id, tenant_id as "tenantId", branch_id as "branchId",
+               product_id as "productId", quantity, status,
+               extract(epoch from expires_at)*1000 as "expiresAt",
+               extract(epoch from created_at)*1000 as "createdAt",
+               created_by as "createdBy", order_id as "orderId"
         from inventory_reservations
         where tenant_id = ${context.tenantId}::uuid
-        order by created_at desc limit 100
+        ${before}
+        order by created_at desc, id desc
+        limit ${limit + 1}
       `);
-      return rows as unknown as ReservationRecord[];
+      const hasMore = rows.length > limit;
+      const items = (hasMore ? rows.slice(0, limit) : rows) as unknown as ReservationRecord[];
+      const last = items[items.length - 1];
+      const nextCursor =
+        hasMore && last
+          ? encodePageCursor({ createdAt: last.createdAt, id: last.id })
+          : null;
+      return { items, nextCursor };
     });
   }
 
@@ -435,11 +483,12 @@ export class PersistentInventoryStore implements InventoryStore {
         quantity: number;
         status: string;
         expires_at: string;
+        created_at: string;
         created_by: string;
       }>(sql`
         insert into inventory_reservations (id, tenant_id, branch_id, product_id, quantity, status, expires_at, created_by)
         values (${reservationId}::uuid, ${context.tenantId}::uuid, ${input.branchId}::uuid, ${input.productId}::uuid, ${input.quantity}, 'active', ${expiresAt.toISOString()}::timestamptz, ${input.createdBy}::uuid)
-        returning id, tenant_id, branch_id, product_id, quantity, status, expires_at, created_by
+        returning id, tenant_id, branch_id, product_id, quantity, status, expires_at, created_at, created_by
       `);
       const row = rows[0];
       if (!row) throw new Error('reservation_create_failed');
@@ -471,6 +520,7 @@ export class PersistentInventoryStore implements InventoryStore {
         quantity: row.quantity,
         status: row.status as ReservationRecord['status'],
         expiresAt: new Date(row.expires_at).getTime(),
+        createdAt: new Date(row.created_at).getTime(),
         createdBy: row.created_by,
         correlationId,
       };

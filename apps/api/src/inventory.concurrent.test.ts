@@ -49,7 +49,7 @@ describe('inventory concurrent — in-memory', () => {
     expect(stock?.available).toBe(0);
 
     // Verify that all reservations are tenant-scoped and only one active
-    const reservations = await store.listReservations(ctx);
+    const reservations = (await store.listReservations(ctx)).items;
     const active = reservations.filter((r) => r.status === 'active');
     expect(active.length).toBe(1);
   });

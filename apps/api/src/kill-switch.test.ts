@@ -60,7 +60,7 @@ describe('order kill switch fails closed (F-29 / S-35)', () => {
 
     expect(response.statusCode).toBe(503);
     expect(response.json().error.code).toBe('DEPENDENCY_UNAVAILABLE');
-    const orders = await paymentStore.listOrders({
+    const { items: orders } = await paymentStore.listOrders({
       tenantId: 'tenant-acme',
       requestId: 'kill-switch-check',
     });

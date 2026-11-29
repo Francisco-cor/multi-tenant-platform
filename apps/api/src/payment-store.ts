@@ -3,6 +3,11 @@ import { sql, writeOutboxEvent } from '@platform/db';
 import { createDatabase, withTenantTransaction, type DatabaseHandle } from '@platform/db';
 import { canTransition, paymentProviderKey } from '@platform/domain';
 import type { StoreTenantContext } from './identity-store.js';
+import {
+  decodePageCursor,
+  encodePageCursor,
+  isAfterCursor,
+} from './pagination.js';
 
 export interface OrderRecord {
   id: string;
@@ -110,7 +115,10 @@ export interface PaymentStore {
     context: StoreTenantContext,
     providerKey: string,
   ): Promise<PaymentAttemptRecord | null>;
-  listOrders(context: StoreTenantContext, opts?: { limit?: number }): Promise<OrderRecord[]>;
+  listOrders(
+    context: StoreTenantContext,
+    opts?: { limit?: number; cursor?: string },
+  ): Promise<{ items: OrderRecord[]; nextCursor: string | null }>;
   listPaymentAttempts(
     context: StoreTenantContext,
     orderId?: string,
@@ -305,8 +313,25 @@ export class InMemoryPaymentStore implements PaymentStore {
     return a;
   }
 
-  async listOrders(context: StoreTenantContext): Promise<OrderRecord[]> {
-    return [...this.orders.values()].filter((o) => o.tenantId === context.tenantId);
+  async listOrders(
+    context: StoreTenantContext,
+    opts: { limit?: number; cursor?: string } = {},
+  ): Promise<{ items: OrderRecord[]; nextCursor: string | null }> {
+    const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100);
+    const cursor = decodePageCursor(opts.cursor);
+    const all = [...this.orders.values()]
+      .filter((order) => order.tenantId === context.tenantId)
+      .sort((a, b) =>
+        a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt - a.createdAt,
+      );
+    const afterCursor = cursor ? all.filter((order) => isAfterCursor(order, cursor)) : all;
+    const items = afterCursor.slice(0, limit);
+    const last = items[items.length - 1];
+    const nextCursor =
+      afterCursor.length > limit && last
+        ? encodePageCursor({ createdAt: last.createdAt, id: last.id })
+        : null;
+    return { items, nextCursor };
   }
 
   async listPaymentAttempts(
@@ -582,7 +607,10 @@ export class PersistentPaymentStore implements PaymentStore {
             pa.provider_ref = ${input.providerRef}
             or (${input.providerKey ?? null}::text is not null and pa.provider_key = ${input.providerKey ?? null})
           )
-        order by pa.created_at desc
+        -- Prefer an exact provider_ref match. Previously the OR + created_at
+        -- ordering let a reused/rotated reference settle the newest attempt,
+        -- which may belong to a different provider key.
+        order by (pa.provider_ref = ${input.providerRef}) desc, pa.created_at desc
         limit 1
         for update of pa
       `);
@@ -636,6 +664,14 @@ export class PersistentPaymentStore implements PaymentStore {
       const target = input.status;
       const compensating = from === 'failed' && target === 'paid';
       if (from === target) {
+        // Repeated status events are idempotent, but the first one may have
+        // learned the provider reference after the attempt was created.
+        await tx.execute(sql`
+          update payment_attempts
+          set provider_ref = coalesce(provider_ref, ${input.providerRef}),
+              updated_at = now()
+          where id = ${attempt.id}::uuid and tenant_id = ${context.tenantId}::uuid
+        `);
         await tx.execute(sql`
           update inbound_payment_events set processed_at = now()
           where tenant_id = ${context.tenantId}::uuid and event_id = ${input.eventId}
@@ -861,9 +897,13 @@ export class PersistentPaymentStore implements PaymentStore {
 
   async listOrders(
     context: StoreTenantContext,
-    opts: { limit?: number } = {},
-  ): Promise<OrderRecord[]> {
+    opts: { limit?: number; cursor?: string } = {},
+  ): Promise<{ items: OrderRecord[]; nextCursor: string | null }> {
     const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100);
+    const cursor = decodePageCursor(opts.cursor);
+    const before = cursor
+      ? sql`and (o.created_at, o.id) < (to_timestamp(${cursor.createdAt} / 1000.0), ${cursor.id}::uuid)`
+      : sql``;
     return withTenantTransaction(this.db, context, async (tx) => {
       const rows = await tx.execute<{
         id: string;
@@ -875,10 +915,17 @@ export class PersistentPaymentStore implements PaymentStore {
         created_by: string;
         created_at: string;
       }>(sql`
-        select id, tenant_id, branch_id, status, amount_cents, currency, created_by, created_at
-        from orders where tenant_id = ${context.tenantId}::uuid order by created_at desc limit ${limit}
+        select o.id, o.tenant_id, o.branch_id, o.status, o.amount_cents, o.currency,
+               o.created_by, o.created_at
+        from orders o
+        where o.tenant_id = ${context.tenantId}::uuid
+        ${before}
+        order by o.created_at desc, o.id desc
+        limit ${limit + 1}
       `);
-      return rows.map((r) => ({
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      const items = page.map((r) => ({
         id: r.id,
         tenantId: r.tenant_id,
         branchId: r.branch_id,
@@ -888,6 +935,12 @@ export class PersistentPaymentStore implements PaymentStore {
         createdBy: r.created_by,
         createdAt: new Date(r.created_at).getTime(),
       }));
+      const last = items[items.length - 1];
+      const nextCursor =
+        hasMore && last
+          ? encodePageCursor({ createdAt: last.createdAt, id: last.id })
+          : null;
+      return { items, nextCursor };
     });
   }
 

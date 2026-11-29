@@ -23,6 +23,10 @@ export const RATE_LIMITS = {
   // Sensitive endpoints (per tenant or per IP)
   endpoints: {
     'POST /v1/orders': { windowMs: 60_000, max: 20, key: 'tenant' as const },
+    'GET /v1/orders': { windowMs: 60_000, max: 120, key: 'tenant' as const },
+    'GET /v1/orders/:id': { windowMs: 60_000, max: 120, key: 'tenant' as const },
+    'GET /v1/orders/:id/payments': { windowMs: 60_000, max: 120, key: 'tenant' as const },
+    'GET /v1/payments/:id': { windowMs: 60_000, max: 120, key: 'tenant' as const },
     'POST /v1/inventory/reserve': { windowMs: 60_000, max: 30, key: 'tenant' as const },
     'POST /v1/files/presigned-upload': { windowMs: 60_000, max: 20, key: 'tenant' as const },
     'POST /v1/files/presign': { windowMs: 60_000, max: 20, key: 'tenant' as const },

@@ -15,8 +15,10 @@ import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypt
 import { Readable } from 'node:stream';
 import { API_VERSION, metaResponse } from '@platform/contracts';
 import {
+  ISO_4217_CURRENCIES,
   PERMISSIONS,
   canAssignRole,
+  normalizeCurrency,
   requiresOwnerApproval,
   rolesHavePermission,
   type Permission,
@@ -164,6 +166,12 @@ class BoundedDedupeSet {
 // are significant).
 const rawBodyByRequest = new WeakMap<FastifyRequest, Buffer>();
 
+const CurrencySchema = z
+  .string()
+  .trim()
+  .transform((value) => value.toUpperCase())
+  .pipe(z.enum(ISO_4217_CURRENCIES));
+
 const DevLoginSchema = z.object({ userId: z.string().min(1) }).strict();
 const OrganizationCreateSchema = z
   .object({
@@ -199,6 +207,12 @@ const InventoryListQuery = z
     q: z.string().max(100).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(25),
     cursor: z.string().min(1).optional(),
+  })
+  .strict();
+const PageQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    cursor: z.string().min(1).max(512).optional(),
   })
   .strict();
 const FilePresignSchema = z
@@ -241,7 +255,7 @@ const OrderCreateSchema = z
   .object({
     branchId: z.string().min(1).max(100),
     amountCents: z.number().int().min(1).max(100000000),
-    currency: z.string().min(3).max(10).default('USD').optional(),
+    currency: CurrencySchema.default('USD'),
     paymentMethodId: z.string().min(3).max(128).optional(),
     idempotencyKey: z.string().min(16).max(255).optional(),
   })
@@ -253,12 +267,7 @@ const PaymentWebhookSchema = z
     status: z.enum(['paid', 'failed', 'unknown']),
     providerKey: z.string().min(8).max(128).optional(),
     amountCents: z.number().int().min(1).optional(),
-    currency: z
-      .string()
-      .min(3)
-      .max(10)
-      .transform((value) => value.toUpperCase())
-      .optional(),
+    currency: CurrencySchema.optional(),
     tenantId: z.string().min(1).max(128).optional(),
   })
   .strict();
@@ -2053,6 +2062,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     await enforceEndpointRateLimit(request, reply, 'POST /v1/inventory/reserve', context.tenantId);
     requirePermission(context, 'inventory:reserve');
     const body = parseOrThrow(ReserveSchema, request.body);
+    // The in-memory store accepts demo ids; the PostgreSQL path casts to uuid,
+    // so reject malformed identifiers before they become a database error.
+    if (directDatabase) {
+      requireUuid(body.branchId, 'branchId');
+      requireUuid(body.productId, 'productId');
+    }
     const auditFields = {
       action: 'inventory.reserved' as const,
       actorUserId: context.user.id,
@@ -2110,12 +2125,16 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     const context = await requireTenantContext(request);
     await enforceTenantRateLimit(request, reply as never, context);
     requirePermission(context, 'inventory:read');
-    const reservations = await inventoryStore.listReservations({
-      tenantId: context.tenantId,
-      requestId: request.id,
-      userId: context.user.id,
-    });
-    return { data: reservations };
+    const query = parseOrThrow(PageQuerySchema, request.query);
+    const { items, nextCursor } = await inventoryStore.listReservations(
+      {
+        tenantId: context.tenantId,
+        requestId: request.id,
+        userId: context.user.id,
+      },
+      { limit: query.limit, ...(query.cursor ? { cursor: query.cursor } : {}) },
+    );
+    return { data: items, nextCursor };
   });
 
   app.get('/v1/inventory', async (request, reply) => {
@@ -2123,6 +2142,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     await enforceTenantRateLimit(request, reply, context);
     requirePermission(context, 'inventory:read');
     const query = parseOrThrow(InventoryListQuery, request.query);
+    if (directDatabase) requireUuid(query.branchId, 'branchId');
     const cacheKey = buildCacheKey(context.tenantId, 'inventory', {
       branchId: query.branchId,
       q: query.q ?? '',
@@ -2189,8 +2209,11 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
         JSON.stringify({
           branchId: body.branchId,
           amountCents: body.amountCents,
-          currency: body.currency ?? 'USD',
+          currency: body.currency,
           paymentMethodId: body.paymentMethodId ?? null,
+          // Bind the key to the caller: a different user or API key in the same
+          // tenant must not be able to replay somebody else's order response.
+          actorUserId: context.user.id,
         }),
       )
       .digest('hex');
@@ -2209,7 +2232,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
         {
           branchId: body.branchId,
           amountCents: body.amountCents,
-          currency: body.currency ?? 'USD',
+          currency: body.currency,
           ...(body.paymentMethodId ? { paymentMethodId: body.paymentMethodId } : {}),
           correlationId: getCorrelationId(request),
           createdBy: context.user.id,
@@ -2231,7 +2254,18 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
           }),
         );
       }
-      if (result.idempotentReplay) reply.header('idempotent-replayed', 'true');
+      if (result.idempotentReplay) {
+        reply.header('idempotent-replayed', 'true');
+        await store.addAudit(
+          auditBase(request, {
+            action: 'order.replayed',
+            actorUserId: context.user.id,
+            tenantId: context.tenantId,
+            resourceId: result.order.id,
+            metadata: { providerKey: result.paymentAttempt.providerKey },
+          }),
+        );
+      }
       return reply.status(201).send({ order: result.order, paymentAttempt: result.paymentAttempt });
     } catch (error) {
       if (error instanceof Error && error.message === 'amount_invalid') {
@@ -2257,18 +2291,21 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.get('/v1/orders', async (request, reply) => {
     const context = await requireTenantContext(request);
-    await enforceTenantRateLimit(request, reply as never, context);
+    await enforceTenantRateLimit(request, reply, context);
+    await enforceEndpointRateLimit(request, reply, 'GET /v1/orders', context.tenantId);
     requirePermission(context, 'orders:read');
-    const orders = await paymentStore.listOrders(
+    const query = parseOrThrow(PageQuerySchema, request.query);
+    const { items, nextCursor } = await paymentStore.listOrders(
       { tenantId: context.tenantId, requestId: request.id, userId: context.user.id },
-      { limit: 25 },
+      { limit: query.limit, ...(query.cursor ? { cursor: query.cursor } : {}) },
     );
-    return { data: orders };
+    return { data: items, nextCursor };
   });
 
   app.get('/v1/orders/:id', async (request, reply) => {
     const context = await requireTenantContext(request);
-    await enforceTenantRateLimit(request, reply as never, context);
+    await enforceTenantRateLimit(request, reply, context);
+    await enforceEndpointRateLimit(request, reply, 'GET /v1/orders/:id', context.tenantId);
     requirePermission(context, 'orders:read');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'Order id required');
@@ -2281,8 +2318,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     return { order };
   });
 
-  app.get('/v1/payments/:id', async (request) => {
+  app.get('/v1/payments/:id', async (request, reply) => {
     const context = await requireTenantContext(request);
+    await enforceTenantRateLimit(request, reply, context);
+    await enforceEndpointRateLimit(request, reply, 'GET /v1/payments/:id', context.tenantId);
     requirePermission(context, 'orders:read');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'Payment id required');
@@ -2295,8 +2334,15 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     return { paymentAttempt: attempt };
   });
 
-  app.get('/v1/orders/:id/payments', async (request) => {
+  app.get('/v1/orders/:id/payments', async (request, reply) => {
     const context = await requireTenantContext(request);
+    await enforceTenantRateLimit(request, reply, context);
+    await enforceEndpointRateLimit(
+      request,
+      reply,
+      'GET /v1/orders/:id/payments',
+      context.tenantId,
+    );
     requirePermission(context, 'orders:read');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'Order id required');
