@@ -92,6 +92,8 @@ En PowerShell, sustituye `cp` por `Copy-Item .env.example .env`.
 
 Compose arranca PostgreSQL, Redis, S3Mock, el collector de OpenTelemetry, Prometheus, Grafana y Alertmanager. No arranca la API, la web ni el worker; `pnpm dev` ejecuta esos procesos desde el workspace con `tsx watch`.
 
+Los entornos desplegados deben partir de [`.env.production.example`](.env.production.example), no del `.env.example` local. La [referencia de configuración](docs/CONFIGURATION.md) enumera todas las variables y las comprobaciones fail-closed de producción.
+
 Endpoints locales:
 
 - Web: <http://localhost:3000>, tenant de demo: <http://acme.app.localhost:3000>
@@ -156,6 +158,9 @@ El alcance y la lista de tareas autoritativos del trabajo de generalización act
 ## Documentación
 
 - [Índice de documentación](docs/README.md), por ahora mayoritariamente en español mientras se añaden guías en inglés.
+- [Referencia de configuración](docs/CONFIGURATION.md) y [plantilla de entorno de producción](.env.production.example)
+- [Extensión de la plataforma](docs/EXTENDING.md)
+- [Traducciones y política de idioma](docs/TRANSLATIONS.md)
 - [Recorrido de producto y política de claims](docs/tour.md)
 - [Contexto del sistema](docs/architecture/system-context.md)
 - [Aislamiento por tenant](docs/architecture/tenant-isolation.md)

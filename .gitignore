@@ -8,6 +8,7 @@ infra/prometheus/metrics-token
 .env
 .env.*
 !.env.example
+!.env.production.example
 *.local
 *.pem
 *.key
