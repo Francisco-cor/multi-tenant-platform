@@ -77,11 +77,15 @@ jobs:
       # buildx stores the SPDX SBOM as an OCI attestation; export it next to the
       # build metadata so the release has inspectable evidence.
       - name: Extract SBOM attestation
+        env:
+          IMAGE_NAME: ${{ steps.image.outputs.name }}
+          IMAGE_TAG: ${{ github.ref_name }}
+          SERVICE: ${{ matrix.service }}
         run: |
           set -euo pipefail
           docker buildx imagetools inspect \
-            "${{ steps.image.outputs.name }}:${{ github.ref_name }}" \
-            --format '{{json .SBOM}}' > "sbom-${{ matrix.service }}.json"
+            "${IMAGE_NAME}:${IMAGE_TAG}" \
+            --format '{{json .SBOM}}' > "sbom-${SERVICE}.json"
 
       - name: Upload release metadata and SBOM
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
