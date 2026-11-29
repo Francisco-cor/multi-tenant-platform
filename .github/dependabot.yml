@@ -38,23 +38,6 @@ updates:
           - '*'
 
   - package-ecosystem: docker
-    directory: '/'
-    schedule:
-      interval: weekly
-      day: monday
-      time: '06:00'
-      timezone: America/Monterrey
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: 'chore(deps)'
-    groups:
-      docker-root:
-        patterns:
-          - '*'
-
-  - package-ecosystem: docker
     directory: '/apps/api'
     schedule:
       interval: weekly
