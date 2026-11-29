@@ -35,6 +35,7 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
   let tenantB: string;
   let userA: string;
   let userB: string;
+  let userC: string;
   let branchA: string;
   let branchB: string;
   let productA: string;
@@ -66,13 +67,15 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
     tenantB = crypto.randomUUID();
     userA = crypto.randomUUID();
     userB = crypto.randomUUID();
+    userC = crypto.randomUUID();
     branchA = crypto.randomUUID();
     branchB = crypto.randomUUID();
 
     await admin`
       insert into users (id, oidc_issuer, oidc_subject, email, display_name)
       values (${userA}::uuid, 'rls-test', ${`a-${userA}`}, 'a@rls.test', 'A'),
-             (${userB}::uuid, 'rls-test', ${`b-${userB}`}, 'b@rls.test', 'B')
+             (${userB}::uuid, 'rls-test', ${`b-${userB}`}, 'b@rls.test', 'B'),
+             (${userC}::uuid, 'rls-test', ${`c-${userC}`}, 'c@rls.test', 'C')
     `;
     await admin`
       insert into organizations (id, slug, name)
@@ -86,7 +89,9 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
     `;
     await admin`
       insert into memberships (tenant_id, user_id, role, active)
-      values (${tenantA}, ${userA}, 'owner', true), (${tenantB}, ${userB}, 'owner', true)
+      values (${tenantA}, ${userA}, 'owner', true),
+             (${tenantA}, ${userC}, 'operator', true),
+             (${tenantB}, ${userB}, 'owner', true)
     `;
     productA = (
       await admin`
@@ -121,7 +126,7 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
       await admin`delete from platform_audit_log where actor_user_id in (${userA}, ${userB})`.catch(
         () => undefined,
       );
-      await admin`delete from sessions where user_id in (${userA}, ${userB})`.catch(
+      await admin`delete from sessions where user_id in (${userA}, ${userB}, ${userC})`.catch(
         () => undefined,
       );
       await admin`delete from memberships where tenant_id in (${tenantA}, ${tenantB})`.catch(
@@ -133,7 +138,9 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
       await admin`delete from organizations where id in (${tenantA}, ${tenantB})`.catch(
         () => undefined,
       );
-      await admin`delete from users where id in (${userA}, ${userB})`.catch(() => undefined);
+      await admin`delete from users where id in (${userA}, ${userB}, ${userC})`.catch(
+        () => undefined,
+      );
       await admin.end({ timeout: 5 }).catch(() => undefined);
     }
     if (appClient) await appClient.end({ timeout: 5 }).catch(() => undefined);
@@ -149,7 +156,54 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
     expect(branches.length).toBe(0);
     const memberships = await appClient.unsafe('select id from memberships');
     expect(memberships.length).toBe(0);
+    const users = await appClient.unsafe('select id from users');
+    expect(users.length).toBe(0);
     await appClient.unsafe('reset role').catch(() => undefined);
+  });
+
+  it('scopes the global users table to the tenant and to the signed-in user (R-02)', async () => {
+    await withTenantTransaction(
+      appDb,
+      { tenantId: tenantA, requestId: 'users-a', userId: userA },
+      async (tx) => {
+        const rows = await tx.execute<{ id: string }>(sql`select id from users order by email`);
+        expect(rows.map((row) => row.id)).toEqual([userA, userC]);
+        const otherTenant = await tx.execute<{ id: string }>(
+          sql`select id from users where id = ${userB}::uuid`,
+        );
+        expect(otherTenant).toEqual([]);
+        const members = await tx.execute<{ id: string }>(sql`select id from tenant_users`);
+        expect(members).toHaveLength(2);
+      },
+    );
+
+    await withTenantTransaction(
+      appDb,
+      { tenantId: tenantB, requestId: 'users-b', userId: userB },
+      async (tx) => {
+        const rows = await tx.execute<{ id: string }>(sql`select id from users`);
+        expect(rows.map((row) => row.id)).toEqual([userB]);
+      },
+    );
+
+    // A tenant user keeps visibility of their own identity even when the host
+    // points at an organization they do not belong to.
+    await withTenantTransaction(
+      appDb,
+      { tenantId: tenantB, requestId: 'users-self', userId: userA },
+      async (tx) => {
+        const rows = await tx.execute<{ id: string }>(sql`select id from users order by id`);
+        expect(rows.map((row) => row.id)).toEqual([userA]);
+      },
+    );
+
+    // The credential path still needs the global identity table.
+    await withAuthTransaction(authDb, { userId: userA, requestId: 'users-auth' }, async (tx) => {
+      const rows = await tx.execute<{ id: string }>(
+        sql`select id from users where id in (${userA}::uuid, ${userB}::uuid, ${userC}::uuid)`,
+      );
+      expect(rows).toHaveLength(3);
+    });
   });
 
   it('enables and forces RLS with a WITH CHECK policy on every tenant table', async () => {
@@ -212,7 +266,7 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
     });
   });
 
-  it('binds membership listing to app.user_id and revokes the argument-taking function', async () => {
+  it('binds membership listing to app.user_id and removes the argument-taking helper (R-04)', async () => {
     await withTenantTransaction(
       appDb,
       { tenantId: tenantA, requestId: 'memberships', userId: userB },
@@ -224,9 +278,17 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
       },
     );
 
-    await tenantFailure({ tenantId: tenantA, requestId: 'memberships-legacy' }, '42501', (tx) =>
-      tx.execute(sql`select * from platform_list_memberships_for_user(${userA}::uuid)`),
-    );
+    let legacy: unknown;
+    try {
+      await withTenantTransaction(
+        appDb,
+        { tenantId: tenantA, requestId: 'memberships-legacy' },
+        (tx) => tx.execute(sql`select * from platform_list_memberships_for_user(${userA}::uuid)`),
+      );
+    } catch (caught) {
+      legacy = caught;
+    }
+    expect(sqlState(legacy)).toBe('42883');
 
     await withTenantTransaction(
       appDb,
@@ -236,6 +298,19 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
           sql`select tenant_id from platform_list_my_memberships()`,
         );
         expect(rows).toEqual([{ tenant_id: tenantA }]);
+      },
+    );
+
+    // The helper is SECURITY INVOKER: the credential role needs its own RLS
+    // policy instead of relying on the migration owner bypassing FORCE RLS.
+    await withAuthTransaction(
+      authDb,
+      { userId: userA, requestId: 'memberships-auth' },
+      async (tx) => {
+        const rows = await tx.execute<{ tenant_id: string; user_id: string }>(
+          sql`select tenant_id, user_id from platform_list_my_memberships()`,
+        );
+        expect(rows).toEqual([{ tenant_id: tenantA, user_id: userA }]);
       },
     );
   });
@@ -475,9 +550,9 @@ suite('postgres RLS — last barrier (platform_app without tenant)', () => {
       { tenantId: tenantA, requestId: 'tenant-users', userId: userA },
       async (tx) => {
         const rows = await tx.execute<{ id: string; email: string; membership_id: string }>(
-          sql`select id, email, membership_id from tenant_users`,
+          sql`select id, email, membership_id from tenant_users order by id`,
         );
-        expect(rows.map((row) => row.id)).toEqual([userA]);
+        expect(rows.map((row) => row.id).sort()).toEqual([userA, userC].sort());
       },
     );
 

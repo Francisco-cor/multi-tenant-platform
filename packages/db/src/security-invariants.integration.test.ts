@@ -76,7 +76,29 @@ suite('security invariants (RLS, policies and role grants)', () => {
     expect(rows[0]?.member_delete).toBe(false);
   });
 
-  it('SECURITY DEFINER functions pin search_path', async () => {
+  it('forces RLS on the global users table with role-scoped policies', async () => {
+    const table = await admin<{ relrowsecurity: boolean; relforcerowsecurity: boolean }[]>`
+      select c.relrowsecurity, c.relforcerowsecurity
+      from pg_class c
+      join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relname = 'users'
+    `;
+    expect(table[0]).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
+
+    const policies = await admin<{ policyname: string; cmd: string; roles: string[] }[]>`
+      select policyname, cmd, roles::text[] as roles
+      from pg_policies
+      where schemaname = 'public' and tablename = 'users'
+      order by policyname
+    `;
+    expect(policies).toEqual([
+      { policyname: 'users_auditor_read', cmd: 'SELECT', roles: ['platform_auditor'] },
+      { policyname: 'users_auth_all', cmd: 'ALL', roles: ['platform_auth'] },
+      { policyname: 'users_tenant_read', cmd: 'SELECT', roles: ['platform_app'] },
+    ]);
+  });
+
+  it('SECURITY DEFINER functions pin an explicit pg_catalog search_path', async () => {
     const rows = await admin<{ proname: string }[]>`
       select p.proname
       from pg_proc p
@@ -85,10 +107,27 @@ suite('security invariants (RLS, policies and role grants)', () => {
         and p.prosecdef
         and not exists (
           select 1 from unnest(coalesce(p.proconfig, array[]::text[])) cfg
-          where cfg like 'search_path=%'
+          where cfg like 'search_path=pg_catalog%'
         )
       order by p.proname
     `;
     expect(rows.map((row) => row.proname)).toEqual([]);
+  });
+
+  it('does not grant EXECUTE on SECURITY DEFINER functions to PUBLIC', async () => {
+    const rows = await admin<{ signature: string }[]>`
+      select p.oid::regprocedure::text as signature
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public'
+        and p.prosecdef
+        and exists (
+          select 1
+          from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
+          where acl.grantee = 0 and acl.privilege_type = 'EXECUTE'
+        )
+      order by signature
+    `;
+    expect(rows.map((row) => row.signature)).toEqual([]);
   });
 });

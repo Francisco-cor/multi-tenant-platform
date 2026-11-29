@@ -343,13 +343,23 @@ suite('schema invariants (tenant integrity, idempotency, retention)', () => {
     expect(completed).toBe('completed');
   });
 
-  it('revokes the old definer helpers from the tenant role', async () => {
-    const rows = await admin.unsafe<{ allowed: boolean | null; legacy: string | null }[]>(
-      "select has_function_privilege('platform_app', 'platform_list_memberships_for_user(uuid)', 'EXECUTE') as allowed, " +
-        "to_regprocedure('platform_get_product_by_sku(uuid,text)')::text as legacy",
+  it('removes the old definer helpers and keeps the membership helper invoker', async () => {
+    const rows = await admin.unsafe<
+      { membership_legacy: string | null; product_legacy: string | null }[]
+    >(
+      "select to_regprocedure('platform_list_memberships_for_user(uuid)')::text as membership_legacy, " +
+        "to_regprocedure('platform_get_product_by_sku(uuid,text)')::text as product_legacy",
     );
-    expect(rows[0]?.allowed).toBe(false);
-    expect(rows[0]?.legacy).toBeNull();
+    expect(rows[0]?.membership_legacy).toBeNull();
+    expect(rows[0]?.product_legacy).toBeNull();
+
+    const helper = await admin.unsafe<{ prosecdef: boolean; proconfig: string[] | null }[]>(
+      'select p.prosecdef, p.proconfig from pg_proc p ' +
+        'join pg_namespace n on n.oid = p.pronamespace ' +
+        "where n.nspname = 'public' and p.proname = 'platform_list_my_memberships'",
+    );
+    expect(helper[0]?.prosecdef).toBe(false);
+    expect(helper[0]?.proconfig).toContain('search_path=pg_catalog, public');
   });
 
   it('keeps the new table RLS-enabled and tenant-scoped', async () => {

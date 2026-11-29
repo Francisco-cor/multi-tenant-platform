@@ -231,17 +231,6 @@ export class PersistentIdentityStore implements IdentityStore {
     );
   }
 
-  private withApplicationTransaction<T>(
-    callback: (transaction: DatabaseExecutor) => Promise<T>,
-  ): Promise<T> {
-    const role = this.database.role;
-    if (role !== 'platform_app') throw new Error('database_role_required:platform_app');
-    return this.database.db.transaction(async (transaction) => {
-      await transaction.execute(sql.raw(`set local role "${role}"`));
-      return callback(transaction);
-    });
-  }
-
   private withTenant<T>(
     context: StoreTenantContext,
     callback: (transaction: DatabaseExecutor) => Promise<T>,
@@ -374,20 +363,29 @@ export class PersistentIdentityStore implements IdentityStore {
   }
 
   public async getOrganizationBySlug(slug: string): Promise<OrganizationRecord | null> {
-    return this.withApplicationTransaction(async (transaction) => {
+    if (!slug.trim()) return null;
+    // Organization resolution happens before a tenant is selected, so it runs
+    // on the credential path (platform_auth) with a column-scoped SELECT policy
+    // instead of the legacy SECURITY DEFINER helper.
+    return this.withAuthBootstrap(async (transaction) => {
       const rows = await transaction.execute<OrganizationRow>(sql`
         select id, slug, name, status
-        from platform_resolve_organization_by_slug(${slug})
+        from organizations
+        where slug = ${slug}
+        limit 1
       `);
       return rows[0] ? mapOrganization(rows[0]) : null;
     });
   }
 
   public async getOrganization(organizationId: string): Promise<OrganizationRecord | null> {
-    return this.withApplicationTransaction(async (transaction) => {
+    if (!isUuid(organizationId)) return null;
+    return this.withAuthBootstrap(async (transaction) => {
       const rows = await transaction.execute<OrganizationRow>(sql`
         select id, slug, name, status
-        from platform_get_organization_by_id(${organizationId}::uuid)
+        from organizations
+        where id = ${organizationId}::uuid
+        limit 1
       `);
       return rows[0] ? mapOrganization(rows[0]) : null;
     });
