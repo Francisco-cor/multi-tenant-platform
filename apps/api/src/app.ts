@@ -18,7 +18,6 @@ import {
   ISO_4217_CURRENCIES,
   PERMISSIONS,
   canAssignRole,
-  normalizeCurrency,
   requiresOwnerApproval,
   rolesHavePermission,
   type Permission,

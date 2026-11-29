@@ -13,7 +13,7 @@
 | [`../IMPLEMENTATION_PLAN_2026-11-28.md`](../IMPLEMENTATION_PLAN_2026-11-28.md) | Alcance, fases y estado de la generalización                                          |
 | [`tour.md`](./tour.md)                                                         | Recorrido de producto y política de claims                                            |
 | [`audit/2026-11-13-hardening.md`](./audit/2026-11-13-hardening.md)             | Auditoría histórica, correcciones, evidencia y gaps abiertos                          |
-| [`audit/`](./audit/)                                                           | Auditorías; el informe profundo 2026-11-28 se publica como `2026-11-28-deep-audit.md` |
+| [`audit/2026-11-28-deep-audit.md`](./audit/2026-11-28-deep-audit.md)             | Auditoría profunda 2026-11-28 (7 áreas)                                                 |
 | [`glossary.md`](./glossary.md)                                                 | Términos del dominio                                                                  |
 | [`domain-state-machines.md`](./domain-state-machines.md)                       | Estados de organización, membresía, orden y reserva                                   |
 

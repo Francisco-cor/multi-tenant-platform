@@ -57,4 +57,4 @@ project for an OSS release.
 
 Full SaaS billing, a mobile application, BI tooling, and collaborative editing
 remain out of scope for the platform core. See [SECURITY.md](SECURITY.md) for the
-security scope and [docs/demo.md](docs/demo.md) for the reference tour.
+security scope and [docs/tour.md](docs/tour.md) for the reference tour.

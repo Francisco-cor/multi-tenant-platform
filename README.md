@@ -151,7 +151,7 @@ This is a reference architecture in active development, not a supported producti
 - The API `/metrics` endpoint checks `METRICS_TOKEN`. When the token is configured, a request without a matching Bearer token gets `403`; a production-like process without a token returns `503`. Token auth does not replace network restrictions: keep the endpoint on a private network or behind an allowlisted proxy.
 - CI evidence covers quality, unit, integration, security, Docker, and same-repository E2E. It does not cover a live payment provider, a real OIDC tenant, or a production cluster.
 
-The authoritative scope and task list for the current generalisation work is [IMPLEMENTATION_PLAN_2026-11-28.md](IMPLEMENTATION_PLAN_2026-11-28.md). The historical hardening audit is [docs/audit/2026-11-13-hardening.md](docs/audit/2026-11-13-hardening.md). The consolidated 2026-11-28 deep audit is being published as **docs/audit/2026-11-28-deep-audit.md** in the [audit directory](docs/audit/); until it lands, the implementation plan is the current source.
+The authoritative scope and task list for the current generalisation work is [IMPLEMENTATION_PLAN_2026-11-28.md](IMPLEMENTATION_PLAN_2026-11-28.md). The historical hardening audit is [docs/audit/2026-11-13-hardening.md](docs/audit/2026-11-13-hardening.md). The consolidated audit is [docs/audit/2026-11-28-deep-audit.md](docs/audit/2026-11-28-deep-audit.md).
 
 ## Documentation
 
