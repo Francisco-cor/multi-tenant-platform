@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { sql, writeOutboxEvent } from '@platform/db';
-import { createDatabase, withTenantTransaction, type DatabaseHandle } from '@platform/db';
+import {
+  createDatabase,
+  withTenantTransaction,
+  type DatabaseExecutor,
+  type DatabaseHandle,
+} from '@platform/db';
 import type { StoreTenantContext } from './identity-store.js';
 import {
   decodePageCursor,
@@ -35,6 +40,7 @@ export interface ReservationRecord {
   status: 'active' | 'released' | 'consumed' | 'expired';
   expiresAt: number;
   createdAt: number;
+  orderId?: string | null;
   createdBy: string;
   correlationId: string;
 }
@@ -68,6 +74,13 @@ export interface InventoryStore {
     context: StoreTenantContext,
     opts?: { limit?: number; cursor?: string },
   ): Promise<{ items: ReservationRecord[]; nextCursor: string | null }>;
+  getReservation(context: StoreTenantContext, reservationId: string): Promise<ReservationRecord | null>;
+  /** Link an active reservation to an order; throws `reservation_invalid` when it cannot. */
+  linkOrder(context: StoreTenantContext, reservationId: string, orderId: string): Promise<void>;
+  /** Release an active reservation and return its stock. */
+  releaseReservation(context: StoreTenantContext, reservationId: string): Promise<ReservationRecord>;
+  /** Consume an active reservation after a successful payment. */
+  consumeReservation(context: StoreTenantContext, reservationId: string): Promise<ReservationRecord>;
   listStock(
     context: StoreTenantContext,
     branchId: string,
@@ -287,6 +300,57 @@ export class InMemoryInventoryStore implements InventoryStore {
         quantity: input.quantity,
       },
     });
+    return reservation;
+  }
+
+  async getReservation(
+    context: StoreTenantContext,
+    reservationId: string,
+  ): Promise<ReservationRecord | null> {
+    const reservation = this.reservations.get(reservationId);
+    return reservation && reservation.tenantId === context.tenantId ? reservation : null;
+  }
+
+  async linkOrder(
+    context: StoreTenantContext,
+    reservationId: string,
+    orderId: string,
+  ): Promise<void> {
+    const reservation = await this.getReservation(context, reservationId);
+    if (!reservation || reservation.status !== 'active' || reservation.expiresAt <= Date.now()) {
+      throw new Error('reservation_invalid');
+    }
+    reservation.orderId = orderId;
+    this.reservations.set(reservation.id, reservation);
+  }
+
+  async releaseReservation(
+    context: StoreTenantContext,
+    reservationId: string,
+  ): Promise<ReservationRecord> {
+    const reservation = await this.getReservation(context, reservationId);
+    if (!reservation) throw new Error('reservation_not_found');
+    if (reservation.status !== 'active') throw new Error('reservation_transition_invalid');
+    reservation.status = 'released';
+    this.reservations.set(reservation.id, reservation);
+    const stockKey = this.key(reservation.tenantId, reservation.branchId, reservation.productId);
+    const stock = this.stock.get(stockKey);
+    if (stock) {
+      stock.available += reservation.quantity;
+      this.stock.set(stockKey, stock);
+    }
+    return reservation;
+  }
+
+  async consumeReservation(
+    context: StoreTenantContext,
+    reservationId: string,
+  ): Promise<ReservationRecord> {
+    const reservation = await this.getReservation(context, reservationId);
+    if (!reservation) throw new Error('reservation_not_found');
+    if (reservation.status !== 'active') throw new Error('reservation_transition_invalid');
+    reservation.status = 'consumed';
+    this.reservations.set(reservation.id, reservation);
     return reservation;
   }
 
@@ -525,5 +589,144 @@ export class PersistentInventoryStore implements InventoryStore {
         correlationId,
       };
     });
+  }
+
+
+  async getReservation(
+    context: StoreTenantContext,
+    reservationId: string,
+  ): Promise<ReservationRecord | null> {
+    return withTenantTransaction(this.db, context, async (tx) => {
+      const rows = await tx.execute<ReservationRecord>(sql`
+        select id, tenant_id as "tenantId", branch_id as "branchId",
+               product_id as "productId", quantity, status,
+               extract(epoch from expires_at)*1000 as "expiresAt",
+               extract(epoch from created_at)*1000 as "createdAt",
+               order_id as "orderId", created_by as "createdBy",
+               correlation_id
+        from inventory_reservations
+        where tenant_id = ${context.tenantId}::uuid and id = ${reservationId}::uuid
+        limit 1
+      `);
+      return (rows[0] as unknown as ReservationRecord) ?? null;
+    });
+  }
+
+  async linkOrder(
+    context: StoreTenantContext,
+    reservationId: string,
+    orderId: string,
+  ): Promise<void> {
+    await withTenantTransaction(this.db, context, async (tx) => {
+      const updated = await tx.execute<{ id: string }>(sql`
+        update inventory_reservations
+        set order_id = ${orderId}::uuid, updated_at = now()
+        where tenant_id = ${context.tenantId}::uuid
+          and id = ${reservationId}::uuid
+          and status = 'active'
+          and expires_at > now()
+        returning id
+      `);
+      if (updated.length === 0) throw new Error('reservation_invalid');
+    });
+  }
+
+  async releaseReservation(
+    context: StoreTenantContext,
+    reservationId: string,
+  ): Promise<ReservationRecord> {
+    return withTenantTransaction(this.db, context, async (tx) => {
+      const rows = await tx.execute<{
+        id: string;
+        branch_id: string;
+        product_id: string;
+        quantity: number;
+        status: string;
+      }>(sql`
+        select id, branch_id, product_id, quantity, status
+        from inventory_reservations
+        where tenant_id = ${context.tenantId}::uuid and id = ${reservationId}::uuid
+        for update
+      `);
+      const row = rows[0];
+      if (!row) throw new Error('reservation_not_found');
+      if (row.status !== 'active') throw new Error('reservation_transition_invalid');
+      await tx.execute(sql`
+        update inventory_reservations
+        set status = 'released', updated_at = now()
+        where tenant_id = ${context.tenantId}::uuid and id = ${reservationId}::uuid
+      `);
+      await tx.execute(sql`
+        update stock_per_branch
+        set available = available + ${row.quantity}, updated_at = now()
+        where tenant_id = ${context.tenantId}::uuid
+          and branch_id = ${row.branch_id}::uuid
+          and product_id = ${row.product_id}::uuid
+      `);
+      await tx.execute(sql`
+        insert into inventory_movements (tenant_id, branch_id, product_id, delta, reason, correlation_id)
+        select ${context.tenantId}::uuid, ${row.branch_id}::uuid, ${row.product_id}::uuid,
+               ${row.quantity}, 'release', ${'release:' + reservationId}
+        where not exists (
+          select 1 from inventory_movements where correlation_id = ${'release:' + reservationId}
+        )
+      `);
+      const updated = await this.getReservationInTx(tx, context, reservationId);
+      if (!updated) throw new Error('reservation_not_found');
+      return updated;
+    });
+  }
+
+  async consumeReservation(
+    context: StoreTenantContext,
+    reservationId: string,
+  ): Promise<ReservationRecord> {
+    return withTenantTransaction(this.db, context, async (tx) => {
+      const rows = await tx.execute<{ id: string; status: string }>(sql`
+        select id, status from inventory_reservations
+        where tenant_id = ${context.tenantId}::uuid and id = ${reservationId}::uuid
+        for update
+      `);
+      const row = rows[0];
+      if (!row) throw new Error('reservation_not_found');
+      if (row.status !== 'active') throw new Error('reservation_transition_invalid');
+      await tx.execute(sql`
+        update inventory_reservations
+        set status = 'consumed', updated_at = now()
+        where tenant_id = ${context.tenantId}::uuid and id = ${reservationId}::uuid
+      `);
+      const movementCorrelation = `consume:${reservationId}`;
+      await tx.execute(sql`
+        insert into inventory_movements (tenant_id, branch_id, product_id, delta, reason, correlation_id)
+        select r.tenant_id, r.branch_id, r.product_id, 0, 'consume', ${movementCorrelation}
+        from inventory_reservations r
+        where r.tenant_id = ${context.tenantId}::uuid and r.id = ${reservationId}::uuid
+          and not exists (
+            select 1 from inventory_movements where correlation_id = ${movementCorrelation}
+          )
+      `);
+      const updated = await this.getReservationInTx(tx, context, reservationId);
+      if (!updated) throw new Error('reservation_not_found');
+      return updated;
+    });
+  }
+
+  private async getReservationInTx(
+    tx: DatabaseExecutor,
+    context: StoreTenantContext,
+    reservationId: string,
+  ): Promise<ReservationRecord | null> {
+    const rows = await tx.execute<ReservationRecord>(sql`
+      select id, tenant_id as "tenantId", branch_id as "branchId",
+             product_id as "productId", quantity, status,
+             extract(epoch from expires_at)*1000 as "expiresAt",
+             extract(epoch from created_at)*1000 as "createdAt",
+             order_id as "orderId", created_by as "createdBy",
+             correlation_id
+      from inventory_reservations
+      where tenant_id = ${context.tenantId}::uuid and id = ${reservationId}::uuid
+      limit 1
+    `);
+    return (rows[0] as unknown as ReservationRecord) ?? null;
   }
 }

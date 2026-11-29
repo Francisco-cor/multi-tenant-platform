@@ -257,6 +257,7 @@ const OrderCreateSchema = z
     amountCents: z.number().int().min(1).max(100000000),
     currency: CurrencySchema.default('USD'),
     paymentMethodId: z.string().min(3).max(128).optional(),
+    reservationId: z.string().min(1).max(100).optional(),
     idempotencyKey: z.string().min(16).max(255).optional(),
   })
   .strict();
@@ -591,6 +592,12 @@ const DOMAIN_ERRORS: Record<string, { status: number; code: string; message: str
   },
   session_not_found: { status: 401, code: 'UNAUTHORIZED', message: 'Authentication required' },
   out_of_stock: { status: 409, code: 'CONFLICT', message: 'Insufficient stock' },
+  reservation_invalid: { status: 409, code: 'CONFLICT', message: 'Reservation is not active' },
+  reservation_transition_invalid: {
+    status: 409,
+    code: 'CONFLICT',
+    message: 'Reservation cannot transition from its current state',
+  },
 };
 
 function mapDomainError(message: string): { status: number; code: string; message: string } | null {
@@ -2175,6 +2182,40 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     return { data: items, nextCursor };
   });
 
+  const reservationTransition = async (
+    request: FastifyRequest,
+    reply: import('fastify').FastifyReply,
+    action: 'release' | 'consume',
+  ) => {
+    const context = await requireTenantContext(request);
+    await enforceTenantRateLimit(request, reply, context);
+    requirePermission(context, action === 'release' ? 'inventory:reserve' : 'inventory:adjust');
+    const params = request.params as { id?: string };
+    if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'Reservation id required');
+    if (directDatabase) requireUuid(params.id, 'reservation id');
+    const reservation =
+      action === 'release'
+        ? await inventoryStore.releaseReservation(context, params.id)
+        : await inventoryStore.consumeReservation(context, params.id);
+    await invalidateCache(context.tenantId, 'inventory');
+    await writeAudit(request, {
+      action: action === 'release' ? 'inventory.released' : 'inventory.consumed',
+      actorUserId: context.user.id,
+      tenantId: context.tenantId,
+      resourceId: reservation.id,
+      metadata: { productId: reservation.productId, quantity: String(reservation.quantity) },
+    });
+    return reply.status(200).send({ reservation });
+  };
+
+  app.post('/v1/inventory/reservations/:id/release', async (request, reply) =>
+    reservationTransition(request, reply, 'release'),
+  );
+
+  app.post('/v1/inventory/reservations/:id/consume', async (request, reply) =>
+    reservationTransition(request, reply, 'consume'),
+  );
+
   app.get('/v1/inventory', async (request, reply) => {
     const context = await requireTenantContext(request);
     await enforceTenantRateLimit(request, reply, context);
@@ -2249,6 +2290,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
           amountCents: body.amountCents,
           currency: body.currency,
           paymentMethodId: body.paymentMethodId ?? null,
+          reservationId: body.reservationId ?? null,
           // Bind the key to the caller: a different user or API key in the same
           // tenant must not be able to replay somebody else's order response.
           actorUserId: context.user.id,
@@ -2257,6 +2299,21 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       .digest('hex');
     const persistentOrders = Boolean(directDatabase);
     if (persistentOrders) requireUuid(body.branchId, 'branchId');
+    if (body.reservationId) {
+      if (persistentOrders) {
+        requireUuid(body.reservationId, 'reservationId');
+      } else {
+        const reservation = await inventoryStore.getReservation(context, body.reservationId);
+        if (
+          !reservation ||
+          reservation.status !== 'active' ||
+          reservation.expiresAt <= Date.now() ||
+          reservation.branchId !== body.branchId
+        ) {
+          throw new RequestProblem(409, 'CONFLICT', 'Reservation is not active for this branch');
+        }
+      }
+    }
     // branch must belong to tenant: check via store.listBranches
     const branches = await store.listBranches(context);
     if (!branches.some((b) => b.id === body.branchId)) {
@@ -2272,6 +2329,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
           amountCents: body.amountCents,
           currency: body.currency,
           ...(body.paymentMethodId ? { paymentMethodId: body.paymentMethodId } : {}),
+          ...(body.reservationId ? { reservationId: body.reservationId } : {}),
           correlationId: getCorrelationId(request),
           createdBy: context.user.id,
           idempotencyKey,
@@ -2291,6 +2349,9 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
             },
           }),
         );
+      }
+      if (body.reservationId && !persistentOrders) {
+        await inventoryStore.linkOrder(context, body.reservationId, result.order.id);
       }
       if (result.idempotentReplay) {
         reply.header('idempotent-replayed', 'true');
