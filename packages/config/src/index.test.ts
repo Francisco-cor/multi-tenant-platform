@@ -7,8 +7,8 @@ import {
 } from './index.js';
 
 describe('runtime configuration', () => {
-  it('applies safe local defaults', () => {
-    const environment = loadEnvironment({});
+  it('applies safe local defaults when development is explicit', () => {
+    const environment = loadEnvironment({ SECURITY_PROFILE: 'development' });
 
     expect(environment.NODE_ENV).toBe('development');
     expect(environment.ALLOW_DEV_LOGIN).toBe('0');
@@ -17,6 +17,11 @@ describe('runtime configuration', () => {
 
   it('rejects an incomplete production configuration', () => {
     expect(() => loadEnvironment({ NODE_ENV: 'production' })).toThrow();
+  });
+
+  it('fails closed when the security profile and NODE_ENV are unset', () => {
+    expect(() => loadEnvironment({})).toThrow();
+    expect(() => loadWorkerEnvironment({ DATABASE_URL: 'postgresql://u:p@db:5432/db' })).toThrow();
   });
 
   it('rejects developer login in production even when dependencies are configured', () => {
@@ -90,6 +95,21 @@ describe('runtime configuration', () => {
     ).toThrow();
   });
 
+  it('rejects a session cookie domain outside the tenant base domain', () => {
+    expect(() =>
+      loadEnvironment({
+        SECURITY_PROFILE: 'development',
+        SESSION_COOKIE_DOMAIN: 'evil.example',
+      }),
+    ).toThrow(/session_cookie_domain_must_match_tenant_base_domain/);
+    expect(
+      loadEnvironment({
+        SECURITY_PROFILE: 'development',
+        SESSION_COOKIE_DOMAIN: 'app.localhost',
+      }).SESSION_COOKIE_DOMAIN,
+    ).toBe('app.localhost');
+  });
+
   it('rejects an encryption key with the wrong decoded size', () => {
     expect(() => loadEnvironment({ WEBHOOK_SECRET_ENCRYPTION_KEY: 'A'.repeat(44) })).toThrow(
       /webhook_secret_encryption_key_invalid/,
@@ -98,6 +118,7 @@ describe('runtime configuration', () => {
 
   it('keeps worker configuration independent from API-only OIDC settings', () => {
     const worker = loadWorkerEnvironment({
+      SECURITY_PROFILE: 'development',
       DATABASE_URL: 'postgresql://platform:platform@db:5432/platform',
       REDIS_URL: 'redis://redis:6379',
     });
