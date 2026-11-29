@@ -82,6 +82,7 @@ export type AuditAction =
   | 'inventory.reserved'
   | 'inventory.adjust'
   | 'inventory.released'
+  | 'inventory.consumed'
   | 'file.finalized'
   | 'file.expired'
   | 'file.deleted'

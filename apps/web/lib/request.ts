@@ -1,21 +1,21 @@
 import { headers } from 'next/headers';
-import { tenantBaseDomain } from './config';
-import { normalizeBaseDomain, normalizeHostWithPort } from './tenant';
+import { tenantAllowlist, tenantBaseDomain } from './config';
+import { isSameOrigin } from './same-origin';
+import { normalizeHostWithPort, parseTenantHost } from './tenant';
 
 /** Rejects cross-site form posts. Server actions also get Next's built-in check. */
 export function isSameOriginRequest(request: Request): boolean {
-  const origin = request.headers.get('origin');
-  if (!origin) return false;
-  const host = request.headers.get('host');
-  if (!host) return false;
-  try {
-    const parsed = new URL(origin);
-    const originHost = normalizeHostWithPort(parsed.host);
-    const requestHost = normalizeHostWithPort(host);
-    return Boolean(originHost && requestHost && originHost === requestHost);
-  } catch {
-    return false;
-  }
+  const trustProxy = process.env.TRUST_PROXY === '1';
+  return isSameOrigin({
+    origin: request.headers.get('origin'),
+    secFetchSite: request.headers.get('sec-fetch-site'),
+    host: request.headers.get('host'),
+    forwardedHost: request.headers.get('x-forwarded-host'),
+    forwardedProto: request.headers.get('x-forwarded-proto'),
+    trustProxy,
+    baseDomain: tenantBaseDomain,
+    allowlist: tenantAllowlist,
+  });
 }
 
 function isLocalHost(host: string): boolean {
@@ -51,16 +51,25 @@ export async function tenantUrl(path: string): Promise<URL> {
   return new URL(path, origin.endsWith('/') ? origin : `${origin}/`);
 }
 
-/** Absolute URL of the same page on another tenant host (keeps port and protocol). */
+/**
+ * Absolute URL of the same page on another tenant host. The base domain is
+ * always the server-configured one; the slug is validated (format, reserved
+ * names and allowlist) before it is used to build a redirect target.
+ */
 export async function tenantOrigin(slug: string): Promise<string> {
+  const resolved = parseTenantHost(`${slug}.${tenantBaseDomain}`, tenantBaseDomain, {
+    allowlist: tenantAllowlist,
+  });
+  if (!resolved.ok) throw new Error(`Invalid tenant slug: ${slug}`);
+
   const requestHeaders = await headers();
+  const trustProxy = process.env.TRUST_PROXY === '1';
   const currentHost = normalizeHostWithPort(
-    requestHeaders.get('x-tenant-host') ?? requestHeaders.get('host'),
+    (trustProxy ? requestHeaders.get('x-forwarded-host') : null) ?? requestHeaders.get('host'),
   );
-  const base = normalizeBaseDomain(requestHeaders.get('x-tenant-base-domain')) ?? tenantBaseDomain;
   const port = currentHost?.split(':')[1];
-  const target = port ? `${slug}.${base}:${port}` : `${slug}.${base}`;
-  const origin = await currentTenantOrigin();
+  const target = port ? `${resolved.tenant.host}:${port}` : resolved.tenant.host;
+  const origin = await currentTenantOriginInternal();
   const scheme = origin.slice(0, origin.indexOf(':'));
   return `${scheme}://${target}`;
 }

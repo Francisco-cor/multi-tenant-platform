@@ -692,6 +692,72 @@ paths:
           $ref: '#/components/responses/OrganizationSelectionRequired'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /v1/inventory/reservations/{id}/release:
+    post:
+      tags: [Inventory]
+      operationId: releaseInventoryReservation
+      summary: Libera una reserva activa y devuelve el stock
+      description: |
+        Solo una reserva `active` puede liberarse. La operación es idempotente a
+        nivel de efecto: un segundo intento responde 409 sin devolver stock dos veces.
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Reserva liberada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /v1/inventory/reservations/{id}/consume:
+    post:
+      tags: [Inventory]
+      operationId: consumeInventoryReservation
+      summary: Consume una reserva activa tras el pago
+      description: |
+        La reserva pasa a `consumed` sin modificar `available` (el stock ya se
+        descontó al reservar). Requiere `inventory:adjust`.
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Reserva consumida.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
   /v1/inventory:
     get:
       tags: [Inventory]
@@ -2364,7 +2430,7 @@ components:
     Reservation:
       type: object
       required:
-        [id, tenantId, branchId, productId, quantity, status, expiresAt, createdBy, correlationId]
+        [id, tenantId, branchId, productId, quantity, status, expiresAt, createdAt, createdBy]
       properties:
         id: { type: string }
         tenantId: { type: string }
@@ -2373,6 +2439,10 @@ components:
         quantity: { type: integer, minimum: 1 }
         status: { type: string, enum: [active, released, consumed, expired] }
         expiresAt: { type: integer }
+        createdAt: { type: integer }
+        orderId:
+          type: [string, 'null']
+          description: Orden vinculada en checkout; null mientras la reserva no se haya usado.
         createdBy: { type: string }
         correlationId: { type: string }
     ReserveInventoryRequest:
@@ -2473,6 +2543,11 @@ components:
           default: USD
           description: ISO-4217 en mayúsculas; se normaliza desde minúsculas.
         paymentMethodId: { type: string, minLength: 3, maxLength: 128 }
+        reservationId:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Reserva activa del mismo branch que se vincula a la orden en la misma transacción.
         idempotencyKey:
           type: string
           minLength: 16

@@ -244,7 +244,7 @@ describe('OpenAPI contract', () => {
         if (operation.operationId) operationIds.push(operation.operationId);
       }
     }
-    expect(operationIds.length).toBe(65);
+    expect(operationIds.length).toBe(67);
     expect(new Set(operationIds).size).toBe(operationIds.length);
   });
 

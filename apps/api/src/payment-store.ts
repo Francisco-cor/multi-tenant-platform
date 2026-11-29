@@ -44,6 +44,8 @@ export interface CreateOrderWithPaymentInput {
   createdBy: string;
   /** Client-supplied Idempotency-Key. Required by the order contract. */
   idempotencyKey: string;
+  /** Optional active reservation to link to the new order in the same transaction. */
+  reservationId?: string | undefined;
   /** sha256 of the canonical request body, excluding the idempotency key. */
   requestHash: string;
 }
@@ -458,6 +460,33 @@ export class PersistentPaymentStore implements PaymentStore {
         };
       }
 
+      // When checkout supplies a reservation, validate and lock it inside the
+      // same transaction as the order. A stale/released reservation aborts the
+      // order instead of selling stock twice.
+      if (input.reservationId) {
+        const reservationRows = await tx.execute<{
+          id: string;
+          branch_id: string;
+          status: string;
+          expires_at: string;
+        }>(sql`
+          select id, branch_id, status, expires_at
+          from inventory_reservations
+          where tenant_id = ${context.tenantId}::uuid
+            and id = ${input.reservationId}::uuid
+          for update
+        `);
+        const reservation = reservationRows[0];
+        if (
+          !reservation ||
+          reservation.status !== 'active' ||
+          reservation.branch_id !== input.branchId ||
+          new Date(reservation.expires_at).getTime() <= Date.now()
+        ) {
+          throw new Error('reservation_invalid');
+        }
+      }
+
       const orderId = randomUUID();
       const providerKey = paymentProviderKey({
         tenantId: context.tenantId,
@@ -484,6 +513,16 @@ export class PersistentPaymentStore implements PaymentStore {
       `);
       const orderRow = orderRows[0];
       if (!orderRow) throw new Error('order_create_failed');
+
+      if (input.reservationId) {
+        await tx.execute(sql`
+          update inventory_reservations
+          set order_id = ${orderId}::uuid, updated_at = now()
+          where tenant_id = ${context.tenantId}::uuid
+            and id = ${input.reservationId}::uuid
+            and status = 'active'
+        `);
+      }
 
       const attemptId = randomUUID();
       const attemptRows = await tx.execute<{
