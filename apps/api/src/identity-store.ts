@@ -86,6 +86,7 @@ export type AuditAction =
   | 'file.expired'
   | 'file.deleted'
   | 'order.created'
+  | 'order.replayed'
   | 'order.paid'
   | 'payment.created'
   | 'payment.paid'

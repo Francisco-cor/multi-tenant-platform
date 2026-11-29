@@ -52,3 +52,6 @@ PLAN_ELEVACION.md
 
 # Local audit deliverable: keep it in the workspace, never in main.
 SONDEO_MULTI_TENANT_PLATFORM.md
+
+# Local implementation worktrees
+.worktrees/

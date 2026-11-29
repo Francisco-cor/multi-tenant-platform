@@ -1,6 +1,57 @@
 export const ROLES = ['owner', 'admin', 'manager', 'operator', 'auditor'] as const;
 export type Role = (typeof ROLES)[number];
 
+/**
+ * ISO-4217 codes accepted by the reference order/payment modules. Keeping the
+ * allowlist in the domain package lets HTTP schemas, providers and tests share
+ * one definition instead of a loose `string` that accepts typos such as `usd`
+ * or `ABCDEF`.
+ */
+export const ISO_4217_CURRENCIES = [
+  'AED',
+  'ARS',
+  'AUD',
+  'BRL',
+  'CAD',
+  'CHF',
+  'CLP',
+  'CNY',
+  'COP',
+  'CZK',
+  'DKK',
+  'EUR',
+  'GBP',
+  'HKD',
+  'HUF',
+  'ILS',
+  'INR',
+  'JPY',
+  'KRW',
+  'MXN',
+  'NOK',
+  'NZD',
+  'PEN',
+  'PLN',
+  'SAR',
+  'SEK',
+  'SGD',
+  'TRY',
+  'USD',
+  'ZAR',
+] as const;
+export type CurrencyCode = (typeof ISO_4217_CURRENCIES)[number];
+
+export function isCurrencyCode(value: unknown): value is CurrencyCode {
+  return typeof value === 'string' && (ISO_4217_CURRENCIES as readonly string[]).includes(value);
+}
+
+/** Normalize user input to an uppercase ISO code; returns null when unknown. */
+export function normalizeCurrency(value: unknown): CurrencyCode | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim().toUpperCase();
+  return isCurrencyCode(normalized) ? normalized : null;
+}
+
 export const PERMISSIONS = [
   'organization:read',
   'organization:update',
