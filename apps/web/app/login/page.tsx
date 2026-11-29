@@ -20,6 +20,9 @@ const ERRORS: Record<string, string> = {
   dev_login_disabled: 'El acceso de desarrollo está desactivado en este entorno.',
   csrf: 'La solicitud no procedía del formulario de la aplicación.',
   tenant_required: 'La dirección no incluye una organización válida.',
+  tenant_invalid: 'La organización solicitada no es válida.',
+  switch_forbidden: 'No perteneces a esa organización.',
+  switch_failed: 'No se pudo cambiar de organización. Inténtalo de nuevo.',
   user_required: 'Indica un usuario para continuar.',
   login_failed: 'No se pudo iniciar sesión. Revisa el usuario e inténtalo de nuevo.',
   oidc_unavailable: 'El proveedor de identidad no está configurado en este entorno.',
@@ -73,7 +76,7 @@ export default async function LoginPage({
                   id="dev-user"
                   name="userId"
                   required
-                  autoComplete="off"
+                  autoComplete="username"
                   list="dev-users"
                   aria-describedby="dev-user-hint"
                   placeholder="user-alice"
