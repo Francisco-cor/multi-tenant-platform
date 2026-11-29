@@ -10,29 +10,50 @@ Versions are release tags; the current package version is `0.1.0`.
 
 ### Added
 
-- Community health and governance files: Code of Conduct, support guide,
-  governance and maintainer roster, changelog, and roadmap.
-- Structured issue templates, a pull request template with a sign-off checkbox,
-  and issue configuration that routes security reports to private advisories.
-- Package description, repository, homepage, bug tracker, keywords, and SPDX
-  license metadata.
-- Grouped weekly Dependabot updates for npm dependencies, GitHub Actions, and
-  Docker images, preserving SHA-pinned Actions.
+- Order checkout can link an active inventory reservation (`reservationId`) in
+  the same transaction as the order; the worker consumes it on payment, and
+  explicit `release`/`consume` endpoints cover the remaining transitions.
+- Pluggable email delivery through `@platform/notifications` (noop, console and
+  HTTP adapters) with an invitation template and best-effort delivery.
+- Configurable product branding (`APP_NAME`, `SUPPORT_EMAIL`) and a signed
+  tenant-header proof between edge middleware and the BFF.
+- Keyset pagination (`limit`, `cursor`, `nextCursor`) for orders and inventory
+  reservations, plus an ISO-4217 currency allowlist in the domain package.
+- Fail-closed `SECURITY_PROFILE`, `SESSION_COOKIE_DOMAIN` validation, and
+  rate limits for OIDC login/callback.
+- Alertmanager with a local receiver, `up`/`absent` rules for API, worker,
+  PostgreSQL and metric pipelines, authenticated Prometheus scrapes, and a
+  tag-driven release workflow with SBOM and provenance.
+- Configuration, extension and translation guides, a production environment
+  template, and the consolidated 2026-11-28 deep audit.
 
 ### Changed
 
-- Recorded the 2026-11-28 OSS readiness audit and the packaging/generalization
-  plan. The audit found incomplete package metadata, placeholder ownership and
-  security contacts, missing community-health files, and no dependency update
-  automation; this release line addresses the packaging items.
-- Replaced placeholder team handles in CODEOWNERS and SECURITY.md with the
-  repository owner, `@Francisco-cor`.
+- `POST /v1/orders` binds idempotency keys to the acting principal, normalizes
+  currency, and resolves repeated payment webhooks by `provider_ref` first.
+- The web BFF re-validates tenant hosts, enforces full-origin CSRF checks,
+  constrains proxied content types and body size, and times out upstream calls.
+- Worker shutdown now releases owned leases and exits non-zero when the drain
+  fails; failed maintenance windows retry under fresh deterministic ids.
+- Documentation is now English-canonical with a Spanish mirror; the historical
+  interview demo became a product tour with an explicit claims policy.
+
+### Fixed
+
+- Outbox dead-letters preserve the real payload; bookkeeping failures can no
+  longer roll back already-published chunks.
+- OIDC callbacks clear the one-shot state cookie on every exit and compare the
+  state in constant time.
+- `platform_worker` is `NOINHERIT`; `platform_auth` no longer holds delete
+  grants on organizations or memberships.
+- Inventory identifiers are validated before PostgreSQL casts, and reservation
+  quantity is enforced in both store implementations.
 
 ### Security
 
-- Removed placeholder security and DPO email addresses. GitHub Security
-  Advisories is now the only published private reporting channel until a real
-  address exists.
+- Developer login only works from loopback and a local public origin.
+- A session cookie is always CSRF-checked, even when a Bearer header is present.
+- Tenant headers injected by middleware are HMAC-signed and verified by the BFF.
 
 ## [0.1.0] - 2026-11-28
 

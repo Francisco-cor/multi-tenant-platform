@@ -10,19 +10,14 @@ project for an OSS release.
 
 ## Now
 
-- **OSS packaging and community health.** Publish the Code of Conduct, support
-  guide, governance, maintainer roster, changelog, roadmap, issue configuration,
-  package metadata, and dependency update automation.
-- **Core vs reference boundary.** Inventory the domain and application modules
-  and write down which parts are reusable platform core and which are
-  Operations Hub reference behavior. Produce a migration plan for moving the
-  reference vertical under `examples/` without changing runtime behavior.
-- **Email adapter design.** Define a provider-neutral outbound email port, a
-  development sink, configuration, and retry/failure semantics. Implementation
-  follows the boundary work.
-- **Tenant settings design.** Specify the tenant settings model (branding,
-  locale, feature toggles, limits), its validation rules, audit events, and
-  migration path without committing to a UI yet.
+- **Release `v0.2.0`.** Tag the hardening work, publish release notes and the
+  SBOM/provenance artifacts, and add the aggregator check to branch protection.
+- **Web invitation acceptance.** Deliver invitations through the email adapter
+  and add the `/invitations/<token>` page and action in `apps/web`.
+- **UI localisation.** Extract the remaining Spanish UI strings into a message
+  catalog and add an English locale; the shell branding is already configurable.
+- **Tenant settings.** Add per-tenant branding/locale/timezone storage and API
+  on top of the existing feature flags, without hardcoding a vertical.
 
 ## Next
 
