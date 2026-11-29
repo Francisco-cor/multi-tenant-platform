@@ -34,6 +34,7 @@ tags:
   - name: Files
   - name: DLQ
   - name: Feature Flags
+  - name: Tenant Settings
   - name: Audit
 paths:
   /health/live:
@@ -1916,6 +1917,64 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /v1/settings:
+    get:
+      tags: [Tenant Settings]
+      operationId: getTenantSettings
+      summary: Obtiene los ajustes del tenant
+      description: Requiere `organization:read`. Sin fila persistida devuelve los valores por defecto (`en`, `UTC`, sin branding).
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Ajustes efectivos del tenant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSettingsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/OrganizationSelectionRequired'
+    patch:
+      tags: [Tenant Settings]
+      operationId: updateTenantSettings
+      summary: Actualiza los ajustes del tenant
+      description: |
+        Requiere `organization:update`; escribe auditoría `tenant_settings.updated`.
+        Los campos ausentes conservan su valor; `null` limpia `displayName`, `primaryColor` o `logoUrl`.
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+        - apiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantSettingsUpdateRequest'
+      responses:
+        '200':
+          description: Ajustes actualizados.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSettingsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/OrganizationSelectionRequired'
   /v1/flags:
     get:
       tags: [Feature Flags]
@@ -2990,6 +3049,34 @@ components:
       required: [status]
       properties:
         status: { type: string, enum: [deleted] }
+    TenantSettings:
+      type: object
+      required: [locale, timezone, displayName, primaryColor, logoUrl, updatedAt, updatedBy]
+      properties:
+        locale: { type: string, pattern: '^[a-z]{2}(-[A-Z]{2})?$', examples: [es] }
+        timezone: { type: string, maxLength: 64, examples: [Europe/Madrid] }
+        displayName: { type: [string, 'null'], maxLength: 120 }
+        primaryColor:
+          type: [string, 'null']
+          pattern: '^#[0-9a-fA-F]{6}$'
+          examples: ['#2563eb']
+        logoUrl: { type: [string, 'null'], format: uri, maxLength: 2048 }
+        updatedAt: { type: [string, 'null'], format: date-time }
+        updatedBy: { type: [string, 'null'], format: uuid }
+    TenantSettingsResponse:
+      type: object
+      required: [settings]
+      properties:
+        settings: { $ref: '#/components/schemas/TenantSettings' }
+    TenantSettingsUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        locale: { type: string, pattern: '^[a-z]{2}(-[A-Z]{2})?$' }
+        timezone: { type: string, minLength: 1, maxLength: 64 }
+        displayName: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        primaryColor: { type: [string, 'null'], pattern: '^#[0-9a-fA-F]{6}$' }
+        logoUrl: { type: [string, 'null'], format: uri, maxLength: 2048 }
     Flag:
       type: object
       required: [flag, enabled, payload, updatedAt]

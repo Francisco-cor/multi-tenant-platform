@@ -106,7 +106,8 @@ export type AuditAction =
   | 'dlq.replayed'
   | 'dlq.discarded'
   | 'automation.created'
-  | 'flag.updated';
+  | 'flag.updated'
+  | 'tenant_settings.updated';
 
 export interface AuditRecord {
   id: string;

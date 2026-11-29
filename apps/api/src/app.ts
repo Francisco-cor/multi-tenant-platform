@@ -110,6 +110,11 @@ import {
   PersistentFeatureFlagStore,
   type FeatureFlagStore,
 } from './feature-flag-store.js';
+import {
+  InMemoryTenantSettingsStore,
+  PersistentTenantSettingsStore,
+  type TenantSettingsStore,
+} from './tenant-settings-store.js';
 import { redactRequestUrl } from './request-log.js';
 import { createApiLoggerOptions } from './logging.js';
 
@@ -349,6 +354,49 @@ const FlagUpdateSchema = z
     payload: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
+const TenantLocaleSchema = z
+  .string()
+  .regex(/^[a-z]{2}(?:-[A-Z]{2})?$/u)
+  .max(16);
+const TenantTimezoneSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine((value) => {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: value });
+      return true;
+    } catch {
+      return false;
+    }
+  }, 'timezone_invalid');
+const TenantSettingsUpdateSchema = z
+  .object({
+    locale: TenantLocaleSchema.optional(),
+    timezone: TenantTimezoneSchema.optional(),
+    displayName: z.string().trim().min(1).max(120).nullable().optional(),
+    primaryColor: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/u)
+      .transform((value) => value.toLowerCase())
+      .nullable()
+      .optional(),
+    logoUrl: z
+      .string()
+      .url()
+      .max(2048)
+      .refine((value) => {
+        try {
+          const protocol = new URL(value).protocol;
+          return protocol === 'https:' || protocol === 'http:';
+        } catch {
+          return false;
+        }
+      }, 'logo_url_protocol')
+      .nullable()
+      .optional(),
+  })
+  .strict();
 const BranchCreateSchema = z
   .object({
     slug: z
@@ -412,6 +460,7 @@ interface AppOptions {
   providerSecretStore?: ProviderSecretStore;
   apiKeyStore?: ApiKeyStore;
   featureFlagStore?: FeatureFlagStore;
+  tenantSettingsStore?: TenantSettingsStore;
   cache?: Cache;
   rateLimiter?: RateLimiter;
   health?: HealthProbe;
@@ -740,6 +789,14 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
           process.env.DATABASE_ROLE ?? 'platform_app',
         )
       : new InMemoryFeatureFlagStore());
+  const tenantSettingsStore: TenantSettingsStore =
+    options.tenantSettingsStore ??
+    (options.persistentAdapters && process.env.DATABASE_URL
+      ? PersistentTenantSettingsStore.fromConnectionString(
+          process.env.DATABASE_URL,
+          process.env.DATABASE_ROLE ?? 'platform_app',
+        )
+      : new InMemoryTenantSettingsStore());
   const cache: Cache = options.cache ?? createInMemoryCache();
   const rateLimiter: RateLimiter = options.rateLimiter ?? createInMemoryRateLimiter();
   const health: HealthProbe = options.health ?? createHealthProbe();
@@ -3885,6 +3942,63 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     // Invalidate any cached flag-derived state: for now no cache, but metrics
     metrics.recordAudit('flag.updated');
     return { flag: rec.flag, enabled: rec.enabled, payload: rec.payload, updatedAt: rec.updatedAt };
+  });
+
+  // --- Tenant settings: locale, timezone and branding (tenant-scoped) ---
+  app.get('/v1/settings', async (request) => {
+    const context = await requireTenantContext(request);
+    requirePermission(context, 'organization:read');
+    const settings = await tenantSettingsStore.get(context);
+    return {
+      settings: {
+        locale: settings.locale,
+        timezone: settings.timezone,
+        displayName: settings.displayName,
+        primaryColor: settings.primaryColor,
+        logoUrl: settings.logoUrl,
+        updatedAt: settings.updatedAt,
+        updatedBy: settings.updatedBy,
+      },
+    };
+  });
+
+  app.patch('/v1/settings', { bodyLimit: SMALL_BODY_LIMIT }, async (request) => {
+    const context = await requireTenantContext(request);
+    requirePermission(context, 'organization:update');
+    const body = parseOrThrow(TenantSettingsUpdateSchema, request.body ?? {});
+    const current = await tenantSettingsStore.get(context);
+    const updated = await tenantSettingsStore.put(
+      context,
+      {
+        locale: body.locale ?? current.locale,
+        timezone: body.timezone ?? current.timezone,
+        displayName: body.displayName === undefined ? current.displayName : body.displayName,
+        primaryColor: body.primaryColor === undefined ? current.primaryColor : body.primaryColor,
+        logoUrl: body.logoUrl === undefined ? current.logoUrl : body.logoUrl,
+      },
+      context.user.id,
+    );
+    await store.addAudit(
+      auditBase(request, {
+        action: 'tenant_settings.updated',
+        actorUserId: context.user.id,
+        tenantId: context.tenantId,
+        resourceId: context.tenantId,
+        metadata: { fields: Object.keys(body).sort().join(',') },
+      }),
+    );
+    metrics.recordAudit('tenant_settings.updated');
+    return {
+      settings: {
+        locale: updated.locale,
+        timezone: updated.timezone,
+        displayName: updated.displayName,
+        primaryColor: updated.primaryColor,
+        logoUrl: updated.logoUrl,
+        updatedAt: updated.updatedAt,
+        updatedBy: updated.updatedBy,
+      },
+    };
   });
 
   app.get('/v1/audit', async (request, reply) => {
