@@ -21,7 +21,7 @@ Cinco hallazgos P1, verificados con pruebas ejecutables contra un PostgreSQL rea
 1. **Todos los trabajos de mantenimiento del worker están muertos.** `platform_worker` fue
    deliberadamente despojado de las tablas de tenant (`0025:123-132`), pero `expire_reservations`,
    `reconcile_payments` y `gc_files` corren con ese handle → `42501 permission denied for function
-   app_tenant_id`. Las reservas de stock nunca expiran, los pagos `unknown` nunca se reconcilian y
+app_tenant_id`. Las reservas de stock nunca expiran, los pagos `unknown` nunca se reconcilian y
    los ficheros huérfanos nunca se borran. La API no tiene ningún otro camino de expiración.
 2. **Tres sentencias del worker no se pueden ejecutar nunca.** `= any(${array})` en Drizzle compila
    a `any(($1,$2,$3)::text[])` → `42846 cannot cast type record to text[]`. El redrive horario del
@@ -54,19 +54,19 @@ versiona; el estado final se consolida además en `docs/audit/2026-12-01-second-
 Ejecutado en `main` limpio (`415b77e`), con PostgreSQL 16 y Redis 7 reales en contenedores
 desechables y las migraciones aplicadas:
 
-| Gate                               | Resultado                                                     |
-| ---------------------------------- | ------------------------------------------------------------- |
-| `pnpm typecheck`                   | 11/11 paquetes OK                                             |
-| `pnpm lint`                        | 11/11 paquetes OK                                             |
-| `pnpm test:unit`                   | 499 tests: 427 pasan, 0 fallan, 72 integraciones omitidas      |
-| `pnpm --filter @platform/api test` | 182 pasan, 1 omitido (con `DATABASE_URL` y `REDIS_URL`)        |
-| `pnpm --filter @platform/worker test` | 99 pasan, 6 omitidos                                       |
-| `packages/db` integration           | 12/12                                                         |
-| `pnpm test:scripts`                | 18/18                                                         |
-| `pnpm openapi:check`               | 69 operaciones; spec y tabla de rutas coinciden               |
-| `node scripts/check-docs-links.mjs` | 72 markdown, sin enlaces rotos                                |
-| `pnpm migrate:check`               | 43 migraciones aplicadas en DB limpia, 0 warnings             |
-| `pnpm format:check`                | limpio                                                        |
+| Gate                                  | Resultado                                                 |
+| ------------------------------------- | --------------------------------------------------------- |
+| `pnpm typecheck`                      | 11/11 paquetes OK                                         |
+| `pnpm lint`                           | 11/11 paquetes OK                                         |
+| `pnpm test:unit`                      | 499 tests: 427 pasan, 0 fallan, 72 integraciones omitidas |
+| `pnpm --filter @platform/api test`    | 182 pasan, 1 omitido (con `DATABASE_URL` y `REDIS_URL`)   |
+| `pnpm --filter @platform/worker test` | 99 pasan, 6 omitidos                                      |
+| `packages/db` integration             | 12/12                                                     |
+| `pnpm test:scripts`                   | 18/18                                                     |
+| `pnpm openapi:check`                  | 69 operaciones; spec y tabla de rutas coinciden           |
+| `node scripts/check-docs-links.mjs`   | 72 markdown, sin enlaces rotos                            |
+| `pnpm migrate:check`                  | 43 migraciones aplicadas en DB limpia, 0 warnings         |
+| `pnpm format:check`                   | limpio                                                    |
 
 No se ejecutaron: E2E de navegador (sin binarios de Playwright en esta máquina), Docker build ni
 despliegue real. Esos quedan en CI y se marcan como no verificados.
@@ -102,40 +102,40 @@ despliegue real. Esos quedan en CI y se marcan como no verificados.
 
 ### 4.2 Hallazgos P1 (bloqueantes)
 
-| ID   | Qué                                                                                          | Evidencia verificada                                                                 |
-| ---- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| B-01 | Los trabajos de mantenimiento corren con un rol sin permisos sobre las tablas de tenant       | `has_table_privilege('platform_worker','inventory_reservations','SELECT') = false`; probe: `42501` en 3 de 4 tareas |
-| B-02 | `= any(${jsArray})` no compila: `any(($1,$2,$3)::text[])`                                     | probe: `cannot cast type record to text[] code=42846` en redrive, expiry y GC          |
-| B-03 | `schema/0031` choca con `indexes/0007`: upgrade falla con `42710`, instalación nueva pierde la FK compuesta | simulación de upgrade: `constraint "inventory_reservations_order_fk" … already exists`; `pg_get_constraintdef` muestra FK de una columna |
-| F-01 | El tier web deriva toda su postura de `NODE_ENV === 'production'` y falla abierto              | probe: `NODE_ENV` ausente → `isProduction:false, allowDevLogin:true, sessionCookieDomain:'.example.com', internalTenantSecret:'local-development-tenant-proof'` |
-| F-02 | El único test de CSP/HSTS de producción está excluido de todos los runs de CI                  | `playwright.config.ts:55` + `ci.yml:365`; `grep` de `playwright.prod` en `.github` vacío |
+| ID   | Qué                                                                                                         | Evidencia verificada                                                                                                                                            |
+| ---- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B-01 | Los trabajos de mantenimiento corren con un rol sin permisos sobre las tablas de tenant                     | `has_table_privilege('platform_worker','inventory_reservations','SELECT') = false`; probe: `42501` en 3 de 4 tareas                                             |
+| B-02 | `= any(${jsArray})` no compila: `any(($1,$2,$3)::text[])`                                                   | probe: `cannot cast type record to text[] code=42846` en redrive, expiry y GC                                                                                   |
+| B-03 | `schema/0031` choca con `indexes/0007`: upgrade falla con `42710`, instalación nueva pierde la FK compuesta | simulación de upgrade: `constraint "inventory_reservations_order_fk" … already exists`; `pg_get_constraintdef` muestra FK de una columna                        |
+| F-01 | El tier web deriva toda su postura de `NODE_ENV === 'production'` y falla abierto                           | probe: `NODE_ENV` ausente → `isProduction:false, allowDevLogin:true, sessionCookieDomain:'.example.com', internalTenantSecret:'local-development-tenant-proof'` |
+| F-02 | El único test de CSP/HSTS de producción está excluido de todos los runs de CI                               | `playwright.config.ts:55` + `ci.yml:365`; `grep` de `playwright.prod` en `.github` vacío                                                                        |
 
 ### 4.3 Hallazgos P2 (22)
 
-| ID   | Qué                                                                                                     |
-| ---- | ------------------------------------------------------------------------------------------------------- |
-| B-04 | El cursor keyset de `/v1/orders` trunca `created_at` a milisegundos y salta filas para siempre           |
-| B-05 | El relay marca `done` un evento cuyo job de BullMQ ya está en `failed`: trabajo perdido sin DLQ          |
-| B-06 | Aceptar una re-invitación de un miembro dado de baja choca con el unique y devuelve 409 para siempre     |
-| B-07 | La autorización por API key no consulta el rol actual del dueño: un owner degradado conserva credenciales |
-| B-08 | Un handler que ignora el abort retiene su slot de BullMQ y su lease de dedupe para siempre               |
-| B-09 | Las URLs no emparejadas se convierten en etiquetas de métrica: memoria y `/metrics` sin cota              |
-| B-10 | La readiness del API devuelve 503 si el lag del outbox supera 30 s: una caída del worker drena el API      |
-| B-11 | Un fallo del email de invitación se traga, y no hay endpoint de reenvío                                   |
-| B-12 | Cada request autenticada por API key hace un `UPDATE` sobre la fila de la key                             |
-| B-13 | `indexes/0007` suelta y recrea tres FK de tenant en cada apply y degrada un fallo de validación a warning |
-| B-14 | Los `events` de un webhook son strings libres, nunca validados contra el registro de eventos              |
-| B-15 | Los ADR afirman que el job de expiración está vivo: contradicho por B-01                                  |
-| B-16 | Ningún test ejercita la tupla (rol, handle, sentencia) de producción para el mantenimiento                |
-| F-03 | `/api/files/upload` bufferiza un body multipart sin cota antes de comprobar `maxUploadBytes`               |
-| F-04 | Diez `.catch(() => [])` convierten una caída del API en una cuenta vacía en las siete páginas             |
-| F-05 | Las llamadas al API desde Server Components no tienen timeout: un API colgado cuelga el render             |
-| F-06 | La UI de órdenes no puede pasar de la página 25 y el panel muestra el tope como total                     |
-| F-07 | Tras un timeout, el nonce de idempotencia se regenera y el reintento crea una orden duplicada             |
+| ID   | Qué                                                                                                          |
+| ---- | ------------------------------------------------------------------------------------------------------------ |
+| B-04 | El cursor keyset de `/v1/orders` trunca `created_at` a milisegundos y salta filas para siempre               |
+| B-05 | El relay marca `done` un evento cuyo job de BullMQ ya está en `failed`: trabajo perdido sin DLQ              |
+| B-06 | Aceptar una re-invitación de un miembro dado de baja choca con el unique y devuelve 409 para siempre         |
+| B-07 | La autorización por API key no consulta el rol actual del dueño: un owner degradado conserva credenciales    |
+| B-08 | Un handler que ignora el abort retiene su slot de BullMQ y su lease de dedupe para siempre                   |
+| B-09 | Las URLs no emparejadas se convierten en etiquetas de métrica: memoria y `/metrics` sin cota                 |
+| B-10 | La readiness del API devuelve 503 si el lag del outbox supera 30 s: una caída del worker drena el API        |
+| B-11 | Un fallo del email de invitación se traga, y no hay endpoint de reenvío                                      |
+| B-12 | Cada request autenticada por API key hace un `UPDATE` sobre la fila de la key                                |
+| B-13 | `indexes/0007` suelta y recrea tres FK de tenant en cada apply y degrada un fallo de validación a warning    |
+| B-14 | Los `events` de un webhook son strings libres, nunca validados contra el registro de eventos                 |
+| B-15 | Los ADR afirman que el job de expiración está vivo: contradicho por B-01                                     |
+| B-16 | Ningún test ejercita la tupla (rol, handle, sentencia) de producción para el mantenimiento                   |
+| F-03 | `/api/files/upload` bufferiza un body multipart sin cota antes de comprobar `maxUploadBytes`                 |
+| F-04 | Diez `.catch(() => [])` convierten una caída del API en una cuenta vacía en las siete páginas                |
+| F-05 | Las llamadas al API desde Server Components no tienen timeout: un API colgado cuelga el render               |
+| F-06 | La UI de órdenes no puede pasar de la página 25 y el panel muestra el tope como total                        |
+| F-07 | Tras un timeout, el nonce de idempotencia se regenera y el reintento crea una orden duplicada                |
 | F-08 | `pnpm test:integration` falla para `@platform/web` porque su config no existe, aunque el README lo documenta |
-| F-09 | "El plan se movió a `docs/internal/`" es falso: el plan sigue en la raíz y se enlaza como autoritativo    |
-| F-10 | No hay boundary de carga raíz y el shell espera tres llamadas secuenciales antes de pintar                |
-| F-11 | `scripts/check-openapi.test.mjs` no se ejecuta nunca, aunque la doc lo presenta como el gate               |
+| F-09 | "El plan se movió a `docs/internal/`" es falso: el plan sigue en la raíz y se enlaza como autoritativo       |
+| F-10 | No hay boundary de carga raíz y el shell espera tres llamadas secuenciales antes de pintar                   |
+| F-11 | `scripts/check-openapi.test.mjs` no se ejecuta nunca, aunque la doc lo presenta como el gate                 |
 
 ### 4.4 Hallazgos P3 (48)
 
@@ -199,16 +199,16 @@ por fase.
 
 ### 5.3 Gates de salida por fase
 
-| Gate                | Cuándo                                                             |
-| ------------------- | ------------------------------------------------------------------ |
-| `typecheck` + `lint` | Antes de cada commit                                              |
-| Test del paquete    | Antes de cada commit                                              |
-| `test:unit` completo | Al cerrar la fase                                                |
-| `dbint`/`apiint`/`workerint` | Al cerrar cualquier fase que toque DB, API o worker       |
-| `openapi:check`     | Al cerrar cualquier fase que toque rutas o esquemas del API       |
-| `docs` + `migrate`  | Al cerrar cualquier fase que toque docs o migraciones             |
-| `format:check`      | Al cerrar cada fase                                               |
-| Suite completa      | Sobre `main` tras cada merge y antes del push                     |
+| Gate                         | Cuándo                                                      |
+| ---------------------------- | ----------------------------------------------------------- |
+| `typecheck` + `lint`         | Antes de cada commit                                        |
+| Test del paquete             | Antes de cada commit                                        |
+| `test:unit` completo         | Al cerrar la fase                                           |
+| `dbint`/`apiint`/`workerint` | Al cerrar cualquier fase que toque DB, API o worker         |
+| `openapi:check`              | Al cerrar cualquier fase que toque rutas o esquemas del API |
+| `docs` + `migrate`           | Al cerrar cualquier fase que toque docs o migraciones       |
+| `format:check`               | Al cerrar cada fase                                         |
+| Suite completa               | Sobre `main` tras cada merge y antes del push               |
 
 ## 6. Fases
 
@@ -391,15 +391,15 @@ Previsión por fase: F1 ≈ 12, F2 ≈ 14, F3 ≈ 16, F4 ≈ 15, F5 ≈ 8, F6 �
 
 ## 9. Riesgos y rollback
 
-| Riesgo                                                        | Mitigación                                                                                          |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Una migración nueva rompe una actualización                    | Todo cambio de esquema va en migración nueva; las publicadas solo se corrigen para instalación limpia; ensayo sobre base migrada antes y después |
-| El arreglo de B-01 concede demasiado al rol del worker         | Se elige el camino estrecho (barrido por tenant con `platform_app`), no el de políticas globales      |
-| El cambio de cursor rompe clientes                             | El cursor es opaco y se acepta el formato numérico anterior; test de compatibilidad                   |
-| El arreglo de F-01 rompe el desarrollo local                   | `NODE_ENV=development` explícito en `scripts/dev.mjs`, `.env.example` y el `webEnv` de E2E            |
-| Cambios de comportamiento en autorización (B-07)               | Se documenta en `CHANGELOG.md` como cambio de comportamiento; hay test negativo por rol               |
-| Conflictos de merge entre workstreams                          | Worktrees separados, ficheros disjuntos por fase, y el lead resuelve y re-verifica tras cada merge    |
-| La extracción de `app.ts` rompe el contrato                    | Solo pasos mecánicos (a)-(c); `openapi:check` y los 182 tests del API son la red                        |
+| Riesgo                                                 | Mitigación                                                                                                                                       |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Una migración nueva rompe una actualización            | Todo cambio de esquema va en migración nueva; las publicadas solo se corrigen para instalación limpia; ensayo sobre base migrada antes y después |
+| El arreglo de B-01 concede demasiado al rol del worker | Se elige el camino estrecho (barrido por tenant con `platform_app`), no el de políticas globales                                                 |
+| El cambio de cursor rompe clientes                     | El cursor es opaco y se acepta el formato numérico anterior; test de compatibilidad                                                              |
+| El arreglo de F-01 rompe el desarrollo local           | `NODE_ENV=development` explícito en `scripts/dev.mjs`, `.env.example` y el `webEnv` de E2E                                                       |
+| Cambios de comportamiento en autorización (B-07)       | Se documenta en `CHANGELOG.md` como cambio de comportamiento; hay test negativo por rol                                                          |
+| Conflictos de merge entre workstreams                  | Worktrees separados, ficheros disjuntos por fase, y el lead resuelve y re-verifica tras cada merge                                               |
+| La extracción de `app.ts` rompe el contrato            | Solo pasos mecánicos (a)-(c); `openapi:check` y los 182 tests del API son la red                                                                 |
 
 ## 10. Fuera de alcance de esta ronda
 
