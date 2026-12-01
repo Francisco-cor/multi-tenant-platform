@@ -1,5 +1,6 @@
 import { apiBaseUrl } from './config';
 import { apiTransport } from './api-transport';
+import { UPSTREAM_TIMEOUT_MS } from './api-limits';
 import type {
   AuthMe,
   Branch,
@@ -34,6 +35,8 @@ interface ApiRequest {
   query?: Record<string, string | number | undefined>;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** Overrides the shared timeout; mainly useful to fail fast at a call site. */
+  timeoutMs?: number;
 }
 
 interface ApiEnvelope {
@@ -58,14 +61,22 @@ export async function apiRequest<T>(path: string, options: ApiRequest = {}): Pro
   for (const [key, value] of Object.entries(options.headers ?? {})) headers.set(key, value);
 
   let response: Response;
+  const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? UPSTREAM_TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
   try {
     response = await apiTransport(url, {
       method: options.method ?? 'GET',
       headers,
       ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-      ...(options.signal ? { signal: options.signal } : {}),
+      signal,
     });
-  } catch {
+  } catch (error) {
+    // The default deadline is what keeps a hung API from blocking the render.
+    if (timeoutSignal.aborted) {
+      throw new ApiError(504, 'UPSTREAM_TIMEOUT', 'No se pudo contactar con la API.');
+    }
+    // A caller-provided abort is a cancellation, not an upstream failure.
+    if (options.signal?.aborted) throw error;
     throw new ApiError(503, 'DEPENDENCY_UNAVAILABLE', 'No se pudo contactar con la API.');
   }
 

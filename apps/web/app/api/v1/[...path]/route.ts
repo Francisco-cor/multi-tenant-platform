@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { apiBaseUrl, internalTenantSecret, tenantAllowlist, tenantBaseDomain } from '@/lib/config';
+import { UPSTREAM_TIMEOUT_MS } from '@/lib/api-limits';
 import { verifyTenantProof } from '@/lib/tenant-proof';
 import { apiTransport } from '@/lib/api-transport';
 import { isSameOriginRequest } from '@/lib/request';
@@ -17,7 +18,6 @@ const FORWARDED_REQUEST_HEADERS = [
 ];
 
 const MAX_PROXY_BODY_BYTES = 12 * 1024 * 1024;
-const UPSTREAM_TIMEOUT_MS = 15_000;
 
 function isAllowedContentType(value: string): boolean {
   const [mime = ''] = value.split(';');
