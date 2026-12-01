@@ -9,6 +9,7 @@ import { formatDate, formatMoney, shortId } from '@/lib/format';
 import type { MessageKey } from '@/lib/i18n';
 import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
+import { loadPageData, PAGE_DATA_FORBIDDEN } from '@/lib/page-data';
 import { hasPermission } from '@/lib/permissions';
 import { createOrderAction } from '../actions';
 
@@ -35,8 +36,13 @@ export default async function OrdersPage({
   const canCreate = hasPermission(principal, 'orders:create');
   const canReadBranches = hasPermission(principal, 'branches:read');
 
-  const orders = canRead ? await listOrders(token, host).catch(() => []) : [];
-  const branches = canReadBranches ? await listBranches(token, host).catch(() => []) : [];
+  const orders = canRead ? await loadPageData(listOrders(token, host)) : PAGE_DATA_FORBIDDEN;
+  const branches = canReadBranches
+    ? await loadPageData(listBranches(token, host))
+    : PAGE_DATA_FORBIDDEN;
+  const orderItems = orders.status === 'ok' ? orders.data : [];
+  const branchItems = branches.status === 'ok' ? branches.data : [];
+  const hasReadAccess = orders.status === 'ok';
   const error = await firstParam(searchParams, 'error');
   const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
@@ -50,7 +56,7 @@ export default async function OrdersPage({
           <h1>{t('orders.title')}</h1>
           <p className="lede">{t('orders.lede', { organization: context.organization.name })}</p>
         </div>
-        <span className="muted small">{t('orders.recent', { count: orders.length })}</span>
+        <span className="muted small">{t('orders.recent', { count: orderItems.length })}</span>
       </div>
 
       {ok === 'order_created' ? (
@@ -64,11 +70,11 @@ export default async function OrdersPage({
         </Alert>
       ) : null}
 
-      {!canRead ? (
+      {!hasReadAccess ? (
         <EmptyState title={t('orders.noAccessTitle')}>
           {t('orders.noAccessBody', { permission: 'orders:read' })}
         </EmptyState>
-      ) : orders.length === 0 ? (
+      ) : orderItems.length === 0 ? (
         <EmptyState title={t('orders.emptyTitle')}>
           {canCreate ? t('orders.emptyCreate') : t('orders.emptyNone')}
         </EmptyState>
@@ -86,8 +92,8 @@ export default async function OrdersPage({
               </tr>
             </thead>
             <tbody>
-              {orders.map((order) => {
-                const branch = branches.find((candidate) => candidate.id === order.branchId);
+              {orderItems.map((order) => {
+                const branch = branchItems.find((candidate) => candidate.id === order.branchId);
                 return (
                   <tr key={order.id}>
                     <td className="mono" title={order.id}>
@@ -110,7 +116,7 @@ export default async function OrdersPage({
       {canCreate ? (
         <section className="section card" aria-labelledby="crear-pedido">
           <h2 id="crear-pedido">{t('orders.formTitle')}</h2>
-          {branches.length === 0 ? (
+          {branchItems.length === 0 ? (
             <p className="muted">
               {t('orders.needsBranch')} <Link href="/branches">{t('orders.createBranch')}</Link>
             </p>
@@ -119,8 +125,8 @@ export default async function OrdersPage({
               <input type="hidden" name="idempotencyKey" value={idempotencyNonce} />
               <div className="field">
                 <label htmlFor="order-branch">{t('orders.branchLabel')}</label>
-                <select id="order-branch" name="branchId" required defaultValue={branches[0]?.id}>
-                  {branches.map((branch) => (
+                <select id="order-branch" name="branchId" required defaultValue={branchItems[0]?.id}>
+                  {branchItems.map((branch) => (
                     <option key={branch.id} value={branch.id}>
                       {branch.name}
                     </option>

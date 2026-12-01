@@ -7,6 +7,7 @@ import { getPageContext } from '@/lib/context';
 import type { MessageKey } from '@/lib/i18n';
 import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
+import { loadPageData, PAGE_DATA_FORBIDDEN } from '@/lib/page-data';
 import { hasPermission } from '@/lib/permissions';
 import { reserveInventoryAction } from '../actions';
 
@@ -30,14 +31,19 @@ export default async function InventoryPage({
   const principal = { permissions: context.permissions };
   const canRead = hasPermission(principal, 'inventory:read');
   const canReserve = hasPermission(principal, 'inventory:reserve');
-  const branches = hasPermission(principal, 'branches:read')
-    ? await listBranches(token, host).catch(() => [])
-    : [];
+  const branchesLoad = hasPermission(principal, 'branches:read')
+    ? await loadPageData(listBranches(token, host))
+    : PAGE_DATA_FORBIDDEN;
+  const branches = branchesLoad.status === 'ok' ? branchesLoad.data : [];
 
   const requestedBranch = await firstParam(searchParams, 'branchId');
   const branchId = requestedBranch ?? branches[0]?.id ?? '';
-  const items =
-    canRead && branchId ? await listInventory(token, host, branchId).catch(() => []) : [];
+  const itemsLoad =
+    canRead && branchId
+      ? await loadPageData(listInventory(token, host, branchId))
+      : PAGE_DATA_FORBIDDEN;
+  const items = itemsLoad.status === 'ok' ? itemsLoad.data : [];
+  const hasReadAccess = !canRead ? false : itemsLoad.status === 'ok' || branchId === '';
   const error = await firstParam(searchParams, 'error');
   const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
@@ -63,7 +69,7 @@ export default async function InventoryPage({
         </Alert>
       ) : null}
 
-      {!canRead ? (
+      {!hasReadAccess ? (
         <EmptyState title={t('inventory.noAccessTitle')}>
           {t('inventory.noAccessBody', { permission: 'inventory:read' })}
         </EmptyState>

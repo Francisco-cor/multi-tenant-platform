@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Alert, EmptyState } from '@/components/feedback';
+import { Alert } from '@/components/feedback';
 import { SubmitButton } from '@/components/submit-button';
 import { getTenantSettings } from '@/lib/api';
 import { getPageContext } from '@/lib/context';
@@ -7,6 +7,7 @@ import { formatDate } from '@/lib/format';
 import type { MessageKey } from '@/lib/i18n';
 import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
+import { loadPageData } from '@/lib/page-data';
 import { hasPermission } from '@/lib/permissions';
 import { updateSettingsAction } from '../actions';
 
@@ -40,7 +41,8 @@ export default async function SettingsPage({
     getLocaleContext(),
   ]);
   const canUpdate = hasPermission({ permissions: context.permissions }, 'organization:update');
-  const settings = await getTenantSettings(token, host).catch(() => null);
+  const settingsLoad = await loadPageData(getTenantSettings(token, host));
+  const settings = settingsLoad.status === 'ok' ? settingsLoad.data : null;
   const error = await firstParam(searchParams, 'error');
   const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
@@ -67,9 +69,9 @@ export default async function SettingsPage({
       ) : null}
 
       {!settings ? (
-        <EmptyState title={t('settings.readOnlyTitle')}>
-          {t('settings.error.unavailable')}
-        </EmptyState>
+        <Alert tone="info" title={t('settings.readOnlyTitle')}>
+          {t('settings.readOnlyBody')}
+        </Alert>
       ) : !canUpdate ? (
         <>
           <Alert tone="info" title={t('settings.readOnlyTitle')}>

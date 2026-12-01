@@ -8,6 +8,7 @@ import { formatBytes, formatDate, maxFileSizeLabel, shortId } from '@/lib/format
 import type { MessageKey } from '@/lib/i18n';
 import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
+import { loadPageData, PAGE_DATA_FORBIDDEN } from '@/lib/page-data';
 import { hasPermission } from '@/lib/permissions';
 
 const ERROR_KEYS: Record<string, MessageKey> = {
@@ -34,7 +35,9 @@ export default async function FilesPage({
   const principal = { permissions: context.permissions };
   const canRead = hasPermission(principal, 'files:read');
   const canUpload = hasPermission(principal, 'files:upload');
-  const files = canRead ? await listFiles(token, host).catch(() => []) : [];
+  const filesLoad = canRead ? await loadPageData(listFiles(token, host)) : PAGE_DATA_FORBIDDEN;
+  const files = filesLoad.status === 'ok' ? filesLoad.data : [];
+  const hasReadAccess = filesLoad.status === 'ok';
   const error = await firstParam(searchParams, 'error');
   const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
@@ -94,7 +97,7 @@ export default async function FilesPage({
           <h2 id="lista-archivos">{t('files.listTitle')}</h2>
           <span className="muted small">{t('files.visible', { count: files.length })}</span>
         </div>
-        {!canRead ? (
+        {!hasReadAccess ? (
           <EmptyState title={t('files.noAccessTitle')}>
             {t('files.noAccessBody', { permission: 'files:read' })}
           </EmptyState>

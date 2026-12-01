@@ -7,6 +7,7 @@ import { getPageContext } from '@/lib/context';
 import type { MessageKey } from '@/lib/i18n';
 import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
+import { loadPageData, PAGE_DATA_FORBIDDEN } from '@/lib/page-data';
 import { hasPermission } from '@/lib/permissions';
 import { createBranchAction } from '../actions';
 
@@ -29,7 +30,11 @@ export default async function BranchesPage({
   const principal = { permissions: context.permissions };
   const canRead = hasPermission(principal, 'branches:read');
   const canCreate = hasPermission(principal, 'branches:create');
-  const branches = canRead ? await listBranches(token, host).catch(() => []) : [];
+  const branchesLoad = canRead
+    ? await loadPageData(listBranches(token, host))
+    : PAGE_DATA_FORBIDDEN;
+  const branches = branchesLoad.status === 'ok' ? branchesLoad.data : [];
+  const hasReadAccess = branchesLoad.status === 'ok';
   const error = await firstParam(searchParams, 'error');
   const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
@@ -55,7 +60,7 @@ export default async function BranchesPage({
         </Alert>
       ) : null}
 
-      {!canRead ? (
+      {!hasReadAccess ? (
         <EmptyState title={t('branches.noAccessTitle')}>
           {t('branches.noAccessBody', { permission: 'branches:read' })}
         </EmptyState>
