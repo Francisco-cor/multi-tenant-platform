@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   API_KEY_LAST_USED_THROTTLE_MS,
   InMemoryApiKeyStore,
+  isApiKeyPrefixCollision,
   shouldRefreshLastUsed,
 } from './api-key-store.js';
 
@@ -42,5 +43,34 @@ describe('shouldRefreshLastUsed', () => {
     expect(shouldRefreshLastUsed(now - 1_000, now)).toBe(false);
     expect(shouldRefreshLastUsed(now - API_KEY_LAST_USED_THROTTLE_MS, now)).toBe(true);
     expect(shouldRefreshLastUsed(now - 500, now, 0)).toBe(true);
+  });
+});
+
+describe('isApiKeyPrefixCollision (B-17)', () => {
+  it('accepts only the global prefix unique violation', () => {
+    expect(
+      isApiKeyPrefixCollision({ code: '23505', constraint_name: 'api_key_prefix_unique' }),
+    ).toBe(true);
+    expect(
+      isApiKeyPrefixCollision({
+        code: '23505',
+        message: 'duplicate key value violates unique constraint "api_key_prefix_unique"',
+      }),
+    ).toBe(true);
+    expect(isApiKeyPrefixCollision({ code: '23505', constraint_name: 'api_keys_pkey' })).toBe(
+      false,
+    );
+    expect(
+      isApiKeyPrefixCollision({ code: '23503', constraint_name: 'api_key_prefix_unique' }),
+    ).toBe(false);
+    // Drizzle wraps the driver error: the predicate must follow the cause.
+    expect(
+      isApiKeyPrefixCollision({
+        message: 'Failed query: insert into api_keys ...',
+        cause: { code: '23505', constraint_name: 'api_key_prefix_unique' },
+      }),
+    ).toBe(true);
+    expect(isApiKeyPrefixCollision(new Error('api_key_prefix_unique'))).toBe(false);
+    expect(isApiKeyPrefixCollision(null)).toBe(false);
   });
 });

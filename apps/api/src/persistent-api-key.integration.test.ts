@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseHandle } from '@platform/db';
-import { PersistentApiKeyStore } from './api-key-store.js';
+import { PersistentApiKeyStore, generateApiKey } from './api-key-store.js';
 
 const enabled = process.env.RUN_API_INTEGRATION === '1' && Boolean(process.env.DATABASE_URL);
 const suite = enabled ? describe : describe.skip;
@@ -112,5 +112,35 @@ suite('persistent API keys with PostgreSQL RLS', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     const refreshed = await store.verify(created.record.prefix, created.raw, tenantA);
     expect(refreshed?.lastUsedAt).toBeGreaterThan(first!.lastUsedAt!);
+  });
+
+  it('retries a cross-tenant prefix collision instead of failing the request (B-17)', async () => {
+    const foreignPrefix = `pk_${randomUUID().replace(/-/g, '').slice(0, 5)}`;
+    await admin`
+      insert into api_keys (tenant_id, prefix, hash, scopes, name, created_by)
+      values (${tenantB}, ${foreignPrefix}, ${'a'.repeat(64)}, '[]'::jsonb, 'foreign-key', ${userId})
+    `;
+
+    // The pre-check cannot see tenant B under RLS, so the first insert hits the
+    // global unique index. The store must retry the transaction with a fresh
+    // prefix rather than surface a 409.
+    const colliding = { ...generateApiKey(), prefix: foreignPrefix };
+    const fresh = generateApiKey();
+    const candidates = [colliding, fresh];
+    let calls = 0;
+    const retrying = new PersistentApiKeyStore(database, {
+      generateKey: () => candidates[calls++] ?? generateApiKey(),
+    });
+
+    const created = await retrying.create(
+      { tenantId: tenantA, requestId: 'api-key-collision', userId },
+      { name: 'collision-key', scopes: ['orders:read'], createdBy: userId },
+    );
+
+    expect(calls).toBe(2);
+    expect(created.record.prefix).toBe(fresh.prefix);
+    await expect(
+      retrying.verify(created.record.prefix, created.raw, tenantA),
+    ).resolves.toMatchObject({ id: created.record.id });
   });
 });
