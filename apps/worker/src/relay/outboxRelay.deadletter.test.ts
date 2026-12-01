@@ -102,6 +102,33 @@ function duplicateQueue(): { factory: QueueFactory; added: JobPayload[] } {
   };
 }
 
+function dedupedQueue(
+  state: 'waiting' | 'active' | 'delayed' | 'completed' | 'failed' | 'unknown',
+  retrySucceeds = true,
+): { factory: QueueFactory; retried: string[] } {
+  const retried: string[] = [];
+  const adapter: QueueAdapter = {
+    name: 'orders',
+    async add(_payload, opts) {
+      return { jobId: opts?.jobId ?? 'x', accepted: false, state };
+    },
+    async retryFailed(jobId) {
+      retried.push(jobId);
+      return retrySucceeds;
+    },
+    async remove() {
+      return false;
+    },
+    async close() {
+      return undefined;
+    },
+  };
+  return {
+    retried,
+    factory: { getQueue: () => adapter, closeAll: async () => undefined },
+  };
+}
+
 function relayDatabase(rows: unknown[]) {
   let served = false;
   return createFakeDatabase(({ text }) => {
@@ -231,6 +258,71 @@ describe('outbox relay failure policy', () => {
     expect(queue.added).toHaveLength(1);
     expect(workerMetrics.getCounter('outbox_publish_duplicates_total')).toBe(1);
     expect(workerMetrics.getCounter('outbox_publish_failures_total')).toBe(0);
+  });
+
+  it('re-queues a failed job instead of marking its event done (B-05)', async () => {
+    workerMetrics.reset();
+    const fake = relayDatabase([event()]);
+    const queue = dedupedQueue('failed');
+
+    const result = await runOutboxRelayOnce(fake.handle, {
+      queueFactory: queue.factory,
+      now: () => new Date('2026-01-02T00:00:00.000Z'),
+    });
+
+    expect(result.published).toBe(1);
+    expect(result.failed).toBe(0);
+    expect(queue.retried).toHaveLength(1);
+    expect(workerMetrics.getCounter('outbox_failed_job_requeued_total')).toBe(1);
+    expect(fake.queries.some((q) => q.includes("status = 'done'"))).toBe(true);
+  });
+
+  it('keeps the event pending when a failed job cannot be re-queued (B-05)', async () => {
+    workerMetrics.reset();
+    const fake = relayDatabase([event()]);
+    const queue = dedupedQueue('failed', false);
+
+    const result = await runOutboxRelayOnce(fake.handle, {
+      queueFactory: queue.factory,
+      now: () => new Date('2026-01-02T00:00:00.000Z'),
+    });
+
+    expect(result.published).toBe(0);
+    expect(result.failed).toBe(1);
+    expect(fake.queries.some((q) => q.includes("status = 'done'"))).toBe(false);
+    expect(fake.queries.some((q) => q.includes("status = 'pending'"))).toBe(true);
+  });
+
+  it('treats a live or completed job as published and never re-runs it (B-05)', async () => {
+    for (const state of ['waiting', 'active', 'delayed', 'completed'] as const) {
+      workerMetrics.reset();
+      const fake = relayDatabase([event({ id: `event-${state}` })]);
+      const queue = dedupedQueue(state);
+
+      const result = await runOutboxRelayOnce(fake.handle, {
+        queueFactory: queue.factory,
+        now: () => new Date('2026-01-02T00:00:00.000Z'),
+      });
+
+      expect(result.published, state).toBe(1);
+      expect(queue.retried, state).toHaveLength(0);
+      expect(workerMetrics.getCounter('outbox_publish_duplicates_total'), state).toBe(1);
+    }
+  });
+
+  it('fails closed when the queue cannot report the deduped job state (B-05)', async () => {
+    workerMetrics.reset();
+    const fake = relayDatabase([event()]);
+    const queue = dedupedQueue('unknown');
+
+    const result = await runOutboxRelayOnce(fake.handle, {
+      queueFactory: queue.factory,
+      now: () => new Date('2026-01-02T00:00:00.000Z'),
+    });
+
+    expect(result.published).toBe(0);
+    expect(result.failed).toBe(1);
+    expect(fake.queries.some((q) => q.includes("status = 'done'"))).toBe(false);
   });
 
   it('catches a DLQ bookkeeping failure instead of rolling back the chunk (F1)', async () => {

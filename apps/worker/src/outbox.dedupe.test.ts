@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deterministicJobId } from './queues.js';
+import { InMemoryQueue, deterministicJobId } from './queues.js';
 import { InMemoryQueueFactory } from './queues.js';
 
 // In-memory dedupe via processed_jobs simulated with Map
@@ -62,5 +62,39 @@ describe('outbox dedupe', () => {
     const jobA = deterministicJobId('tenant-a', 'agg-1', 'order.created');
     const jobB = deterministicJobId('tenant-b', 'agg-1', 'order.created');
     expect(jobA).not.toBe(jobB);
+  });
+
+  it('reports the state of a deduped job and re-queues a failed one (B-05)', async () => {
+    const queue = new InMemoryQueueFactory().getQueue('files') as InMemoryQueue;
+    const payload = {
+      tenantId: 'tenant-a',
+      aggregateId: 'file-1',
+      aggregateType: 'file',
+      eventType: 'file.created',
+      eventId: 'ev-1',
+      payload: {},
+    };
+    const jobId = deterministicJobId(payload.tenantId, payload.aggregateId, payload.eventType);
+    expect(await queue.add(payload, { jobId })).toEqual({ jobId, accepted: true });
+
+    // A live job owns the id: no requeue, and its state is reported.
+    expect(await queue.add(payload, { jobId })).toEqual({
+      jobId,
+      accepted: false,
+      state: 'waiting',
+    });
+    expect(await queue.retryFailed(jobId)).toBe(true);
+    expect((await queue.getJobState(jobId))?.state).toBe('waiting');
+
+    // A failed job must not masquerade as published.
+    expect(queue.markFailed(jobId)).toBe(true);
+    expect(await queue.add(payload, { jobId })).toEqual({
+      jobId,
+      accepted: false,
+      state: 'failed',
+    });
+    expect(await queue.retryFailed(jobId)).toBe(true);
+    expect((await queue.getJobState(jobId))?.state).toBe('waiting');
+    expect(await queue.retryFailed('missing-job')).toBe(false);
   });
 });

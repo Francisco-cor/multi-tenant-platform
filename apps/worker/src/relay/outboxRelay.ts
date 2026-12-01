@@ -172,10 +172,26 @@ async function publishChunk(
 
         const added = await queue.add(payload, { jobId });
         if (!added.accepted) {
-          // Another relay/enqueue already owns this job id. Treat it as published
-          // (the work exists) instead of retrying forever; count duplicates
-          // separately so a redeploy is not reported as a publish failure (F11).
-          workerMetrics.increment('outbox_publish_duplicates_total');
+          if (added.state === 'failed') {
+            // "Already enqueued" is not "will be executed": a job that exhausted
+            // its attempts is terminal and keeps the id for 24 h. Re-queue it
+            // (fresh attempt budget) instead of marking the event done, which
+            // silently lost the work with no DLQ row and no metric (B-05).
+            const requeued = (await queue.retryFailed?.(jobId)) ?? false;
+            if (!requeued) {
+              // The adapter could not move the failed job; fall through to the
+              // retry/dead-letter path instead of claiming the event is done.
+              throw new Error(`outbox_job_failed:${jobId}`);
+            }
+            workerMetrics.increment('outbox_failed_job_requeued_total');
+          } else if (added.state === 'unknown') {
+            // State could not be read: fail closed and let the event retry.
+            throw new Error(`outbox_job_state_unknown:${jobId}`);
+          } else {
+            // waiting/active/delayed/completed: the work is owned or already
+            // done, so count the duplicate without re-running a completed job.
+            workerMetrics.increment('outbox_publish_duplicates_total');
+          }
         }
         await tx.execute(sql`
           update outbox_events

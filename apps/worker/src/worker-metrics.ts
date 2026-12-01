@@ -17,6 +17,7 @@ export type WorkerCounterName =
   | 'outbox_redriven_total'
   | 'outbox_publish_failures_total'
   | 'outbox_publish_duplicates_total'
+  | 'outbox_failed_job_requeued_total'
   | 'outbox_dead_letter_total'
   | 'outbox_event_stuck_total'
   | 'webhook_preflight_failures_total'
