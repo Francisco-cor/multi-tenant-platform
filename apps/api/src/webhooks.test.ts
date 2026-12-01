@@ -201,6 +201,67 @@ describe('webhooks — tenant isolation, HMAC, dedupe, replay', () => {
     await app.close();
   });
 
+  it('paginates webhook deliveries and omits a cursor on an exactly full page', async () => {
+    const webhookStore = new InMemoryWebhookStore();
+    const app = buildApp({ allowDevLogin: true, webhookStore });
+    const cookie = await loginAndSelect(app, 'user-alice', 'acme');
+    const endpoint = await app.inject({
+      method: 'POST',
+      url: '/v1/webhooks/endpoints',
+      headers: { host: 'acme.app.localhost', cookie },
+      payload: { url: 'https://example.com/paged', events: ['order.paid'] },
+    });
+    expect(endpoint.statusCode).toBe(201);
+    const context = { tenantId: 'tenant-acme', requestId: 'paged', userId: 'user-alice' };
+    for (let index = 0; index < 3; index += 1) {
+      await webhookStore.createDeliveryForEvent(context, {
+        eventId: `evt-paged-${index}`,
+        eventType: 'order.paid',
+        payload: { orderId: `o-${index}` },
+      });
+    }
+
+    const exact = await app.inject({
+      method: 'GET',
+      url: '/v1/webhooks/deliveries?limit=3',
+      headers: { host: 'acme.app.localhost', cookie },
+    });
+    expect(exact.statusCode).toBe(200);
+    expect(exact.json().data).toHaveLength(3);
+    expect(exact.json().nextCursor).toBeNull();
+
+    const first = await app.inject({
+      method: 'GET',
+      url: '/v1/webhooks/deliveries?limit=2',
+      headers: { host: 'acme.app.localhost', cookie },
+    });
+    expect(first.statusCode).toBe(200);
+    const firstPage = first.json() as {
+      data: Array<{ eventId: string }>;
+      nextCursor: string | null;
+    };
+    expect(firstPage.data).toHaveLength(2);
+    expect(typeof firstPage.nextCursor).toBe('string');
+
+    const second = await app.inject({
+      method: 'GET',
+      url: `/v1/webhooks/deliveries?limit=2&cursor=${encodeURIComponent(firstPage.nextCursor ?? '')}`,
+      headers: { host: 'acme.app.localhost', cookie },
+    });
+    expect(second.statusCode).toBe(200);
+    const secondPage = second.json() as {
+      data: Array<{ eventId: string }>;
+      nextCursor: string | null;
+    };
+    expect(secondPage.data).toHaveLength(1);
+    expect(secondPage.nextCursor).toBeNull();
+    expect(
+      [...firstPage.data, ...secondPage.data].map((delivery) => delivery.eventId).sort(),
+    ).toEqual(['evt-paged-0', 'evt-paged-1', 'evt-paged-2']);
+
+    await app.close();
+  });
+
   it('inbound webhook HMAC dedupe: same eventId 3x ->1 effect, tampered ->401', async () => {
     (globalThis as unknown as { __inboundDedupe?: Set<string> }).__inboundDedupe =
       new Set<string>();

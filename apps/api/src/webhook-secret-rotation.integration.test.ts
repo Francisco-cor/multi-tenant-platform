@@ -65,7 +65,9 @@ suite('versioned webhook secret rotation', () => {
         payload: { orderId: aggregateId, status: 'paid' },
       }),
     );
-    const original = await store.listDeliveries(context, { endpointId: created.endpoint.id });
+    const { items: original } = await store.listDeliveries(context, {
+      endpointId: created.endpoint.id,
+    });
     expect(original).toHaveLength(1);
 
     const rotated = await store.rotateSecret(context, created.endpoint.id);

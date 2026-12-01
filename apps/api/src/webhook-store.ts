@@ -4,6 +4,12 @@ import { sql, writeOutboxEvent } from '@platform/db';
 import { createDatabase, withTenantTransaction, type DatabaseHandle } from '@platform/db';
 import type { StoreTenantContext } from './identity-store.js';
 import { validateWebhookUrl } from './webhook-url.js';
+import {
+  decodePageCursor,
+  encodePageCursor,
+  isAfterCursor,
+  pageCursorBoundary,
+} from './pagination.js';
 
 export interface WebhookEndpoint {
   id: string;
@@ -85,8 +91,12 @@ export interface WebhookStore {
   deleteEndpoint(context: StoreTenantContext, id: string): Promise<void>;
   listDeliveries(
     context: StoreTenantContext,
-    opts?: { endpointId?: string | undefined; limit?: number | undefined },
-  ): Promise<WebhookDelivery[]>;
+    opts?: {
+      endpointId?: string | undefined;
+      limit?: number | undefined;
+      cursor?: string | undefined;
+    },
+  ): Promise<{ items: WebhookDelivery[]; nextCursor: string | null }>;
   getDelivery(context: StoreTenantContext, deliveryId: string): Promise<WebhookDelivery | null>;
   replayDelivery(context: StoreTenantContext, deliveryId: string): Promise<WebhookDelivery>;
   rotateSecret(
@@ -204,13 +214,23 @@ export class InMemoryWebhookStore implements WebhookStore {
 
   async listDeliveries(
     context: StoreTenantContext,
-    opts: { endpointId?: string; limit?: number } = {},
-  ): Promise<WebhookDelivery[]> {
+    opts: { endpointId?: string; limit?: number; cursor?: string } = {},
+  ): Promise<{ items: WebhookDelivery[]; nextCursor: string | null }> {
     const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100);
+    const cursor = decodePageCursor(opts.cursor);
     let list = [...this.deliveries.values()].filter((d) => d.tenantId === context.tenantId);
     if (opts.endpointId) list = list.filter((d) => d.endpointId === opts.endpointId);
-    list.sort((a, b) => b.createdAt - a.createdAt);
-    return list.slice(0, limit);
+    list.sort((a, b) =>
+      a.createdAt === b.createdAt ? b.id.localeCompare(a.id) : b.createdAt - a.createdAt,
+    );
+    const afterCursor = cursor ? list.filter((d) => isAfterCursor(d, cursor)) : list;
+    const items = afterCursor.slice(0, limit);
+    const last = items[items.length - 1];
+    const nextCursor =
+      afterCursor.length > limit && last
+        ? encodePageCursor({ createdAt: last.createdAt, id: last.id })
+        : null;
+    return { items, nextCursor };
   }
 
   async getDelivery(
@@ -589,46 +609,41 @@ export class PersistentWebhookStore implements WebhookStore {
 
   async listDeliveries(
     context: StoreTenantContext,
-    opts: { endpointId?: string; limit?: number } = {},
-  ): Promise<WebhookDelivery[]> {
+    opts: { endpointId?: string; limit?: number; cursor?: string } = {},
+  ): Promise<{ items: WebhookDelivery[]; nextCursor: string | null }> {
     const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100);
+    const cursor = decodePageCursor(opts.cursor);
+    const endpoint = opts.endpointId ? sql`and endpoint_id = ${opts.endpointId}::uuid` : sql``;
+    const before = cursor ? sql`and (created_at, id) < ${pageCursorBoundary(cursor)}` : sql``;
     return withTenantTransaction(this.db, context, async (tx) => {
-      const rows = opts.endpointId
-        ? await tx.execute<{
-            id: string;
-            tenant_id: string;
-            endpoint_id: string;
-            event_id: string;
-            event_type: string;
-            payload: string;
-            status: string;
-            attempts: number;
-            last_error: string | null;
-            next_attempt_at: string;
-            delivered_at: string | null;
-            created_at: string;
-          }>(sql`
-          select id, tenant_id, endpoint_id, event_id, event_type, payload::text as payload, status, attempts, last_error, next_attempt_at, delivered_at, created_at
-          from webhook_deliveries where tenant_id=${context.tenantId}::uuid and endpoint_id=${opts.endpointId}::uuid order by created_at desc limit ${limit}
-        `)
-        : await tx.execute<{
-            id: string;
-            tenant_id: string;
-            endpoint_id: string;
-            event_id: string;
-            event_type: string;
-            payload: string;
-            status: string;
-            attempts: number;
-            last_error: string | null;
-            next_attempt_at: string;
-            delivered_at: string | null;
-            created_at: string;
-          }>(sql`
-          select id, tenant_id, endpoint_id, event_id, event_type, payload::text as payload, status, attempts, last_error, next_attempt_at, delivered_at, created_at
-          from webhook_deliveries where tenant_id=${context.tenantId}::uuid order by created_at desc limit ${limit}
-        `);
-      return rows.map((r) => ({
+      const rows = await tx.execute<{
+        id: string;
+        tenant_id: string;
+        endpoint_id: string;
+        event_id: string;
+        event_type: string;
+        payload: string;
+        status: string;
+        attempts: number;
+        last_error: string | null;
+        next_attempt_at: string;
+        delivered_at: string | null;
+        created_at: string;
+        cursor_created_at: string;
+      }>(sql`
+        select id, tenant_id, endpoint_id, event_id, event_type, payload::text as payload,
+               status, attempts, last_error, next_attempt_at, delivered_at, created_at,
+               created_at::text as cursor_created_at
+        from webhook_deliveries
+        where tenant_id=${context.tenantId}::uuid
+        ${endpoint}
+        ${before}
+        order by created_at desc, id desc
+        limit ${limit + 1}
+      `);
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      const items = page.map((r) => ({
         id: r.id,
         tenantId: r.tenant_id,
         endpointId: r.endpoint_id,
@@ -642,6 +657,12 @@ export class PersistentWebhookStore implements WebhookStore {
         deliveredAt: r.delivered_at ? new Date(r.delivered_at).getTime() : null,
         createdAt: new Date(r.created_at).getTime(),
       }));
+      const lastRow = page[page.length - 1];
+      const nextCursor =
+        hasMore && lastRow
+          ? encodePageCursor({ createdAt: lastRow.cursor_created_at, id: lastRow.id })
+          : null;
+      return { items, nextCursor };
     });
   }
 

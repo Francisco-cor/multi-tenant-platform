@@ -3009,16 +3009,21 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
         .object({
           endpointId: z.string().optional(),
           limit: z.coerce.number().int().min(1).max(100).default(25),
+          cursor: z.string().min(1).max(512).optional(),
         })
         .strict(),
       request.query,
     );
-    const deliveries = await webhookStore.listDeliveries(
+    const { items, nextCursor } = await webhookStore.listDeliveries(
       { tenantId: context.tenantId, requestId: request.id, userId: context.user.id },
-      { endpointId: query.endpointId, limit: query.limit },
+      {
+        endpointId: query.endpointId,
+        limit: query.limit,
+        ...(query.cursor ? { cursor: query.cursor } : {}),
+      },
     );
     return {
-      data: deliveries.map((d) => ({
+      data: items.map((d) => ({
         id: d.id,
         endpointId: d.endpointId,
         eventId: d.eventId,
@@ -3027,6 +3032,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
         attempts: d.attempts,
         nextAttemptAt: d.nextAttemptAt,
       })),
+      nextCursor,
     };
   });
 
