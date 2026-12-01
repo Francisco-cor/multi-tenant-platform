@@ -4015,19 +4015,13 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
         .strict(),
       request.query,
     );
-    const audit: AuditRecord[] = await store.listAudit(context, {
+    const { items, nextCursor } = await store.listAudit(context, {
       limit: query.limit,
       cursor: query.cursor,
       action: query.action,
     });
-    const nextCursor =
-      audit.length === query.limit && audit.length > 0
-        ? Buffer.from(
-            `${new Date(audit[audit.length - 1]!.at).toISOString()}|${audit[audit.length - 1]!.id}`,
-          ).toString('base64url')
-        : null;
     return {
-      data: audit.map((record) => ({
+      data: items.map((record) => ({
         id: record.id,
         action: record.action,
         actorUserId: record.actorUserId,

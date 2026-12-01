@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { OidcIdentity } from '@platform/auth';
 import type { MembershipStatus, OrganizationStatus, Role } from '@platform/domain';
+import { decodePageCursor, encodePageCursor } from './pagination.js';
 
 export type UserStatus = 'active' | 'suspended';
 
@@ -123,6 +124,11 @@ export interface AuditRecord {
   metadata?: Record<string, string> | undefined;
 }
 
+export interface AuditPage {
+  items: AuditRecord[];
+  nextCursor: string | null;
+}
+
 export interface CreateInvitationInput {
   organizationId: string;
   email: string;
@@ -236,7 +242,7 @@ export interface IdentityStore {
       cursor?: string | undefined;
       action?: string | undefined;
     },
-  ): AuditRecord[] | PromiseLike<AuditRecord[]>;
+  ): AuditPage | PromiseLike<AuditPage>;
   close?: () => void | PromiseLike<void>;
 }
 
@@ -653,24 +659,26 @@ export class InMemoryIdentityStore {
       cursor?: string | undefined;
       action?: string | undefined;
     } = {},
-  ): AuditRecord[] {
+  ): AuditPage {
     const tenantId =
       typeof contextOrTenantId === 'string' ? contextOrTenantId : contextOrTenantId.tenantId;
     let filtered = this.auditLog.filter((record) => record.tenantId === tenantId);
     if (options.action) filtered = filtered.filter((r) => r.action === options.action);
-    // cursor is base64 of last id or at:id
+    const cursor = decodePageCursor(options.cursor);
     let start = 0;
-    if (options.cursor) {
-      try {
-        const decoded = Buffer.from(options.cursor, 'base64url').toString('utf8');
-        const cursorId = decoded.includes('|') ? decoded.split('|').pop() : decoded;
-        const idx = cursorId ? filtered.findIndex((r) => r.id === cursorId) : -1;
-        if (idx >= 0) start = idx + 1;
-      } catch {
-        // ignore
-      }
+    if (cursor) {
+      const idx = filtered.findIndex((record) => record.id === cursor.id);
+      if (idx >= 0) start = idx + 1;
     }
     const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
-    return filtered.slice(start, start + limit);
+    const page = filtered.slice(start, start + limit + 1);
+    const hasMore = page.length > limit;
+    const items = hasMore ? page.slice(0, limit) : page;
+    const last = items[items.length - 1];
+    const nextCursor =
+      hasMore && last
+        ? encodePageCursor({ createdAt: new Date(last.at).toISOString(), id: last.id })
+        : null;
+    return { items, nextCursor };
   }
 }
