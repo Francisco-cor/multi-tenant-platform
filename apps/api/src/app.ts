@@ -1431,11 +1431,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       // the permissions of its owner's *current* membership role, otherwise a
       // demotion or a role change would leave the machine credential behind.
       if (!rolesHavePermission(context.roles, permission)) {
-        throw new RequestProblem(
-          403,
-          'FORBIDDEN',
-          'API key owner no longer has this permission',
-        );
+        throw new RequestProblem(403, 'FORBIDDEN', 'API key owner no longer has this permission');
       }
       return;
     }

@@ -51,10 +51,7 @@ async function setup() {
     if (typeof value !== 'string') throw new Error('session_cookie_missing');
     return value.split(';', 1)[0] ?? '';
   };
-  const createKey = async (
-    cookie: string,
-    scopes: string[] = ['orders:read'],
-  ): Promise<string> => {
+  const createKey = async (cookie: string, scopes: string[] = ['orders:read']): Promise<string> => {
     const response = await app.inject({
       method: 'POST',
       url: '/v1/api-keys',

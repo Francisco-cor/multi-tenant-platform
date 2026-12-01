@@ -296,8 +296,7 @@ export const WebhookEndpointEventSchema = z.enum(WEBHOOK_ENDPOINT_EVENT_TYPES);
 
 export function isWebhookEndpointEvent(value: unknown): value is WebhookEndpointEventType {
   return (
-    typeof value === 'string' &&
-    (WEBHOOK_ENDPOINT_EVENT_TYPES as readonly string[]).includes(value)
+    typeof value === 'string' && (WEBHOOK_ENDPOINT_EVENT_TYPES as readonly string[]).includes(value)
   );
 }
 

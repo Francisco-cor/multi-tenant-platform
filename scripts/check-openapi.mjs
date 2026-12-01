@@ -221,9 +221,7 @@ export function loadRuntimeContract() {
   if (result.status !== 0) {
     throw new Error(`failed to build Fastify app:\n${result.stderr || result.stdout}`);
   }
-  const line = result.stdout
-    .split('\n')
-    .find((entry) => entry.startsWith('OPENAPI_RUNTIME_JSON:'));
+  const line = result.stdout.split('\n').find((entry) => entry.startsWith('OPENAPI_RUNTIME_JSON:'));
   if (!line) throw new Error('route dump did not return OPENAPI_RUNTIME_JSON');
   const parsed = JSON.parse(line.slice('OPENAPI_RUNTIME_JSON:'.length));
   if (
@@ -266,11 +264,7 @@ export function auditContractEnums(doc, runtime) {
     }
   };
   check('ApiKeyScope', runtime.apiKeyScopes, 'API_KEY_SCOPES');
-  check(
-    'WebhookEventType',
-    runtime.webhookEndpointEvents,
-    'WEBHOOK_ENDPOINT_EVENT_TYPES',
-  );
+  check('WebhookEventType', runtime.webhookEndpointEvents, 'WEBHOOK_ENDPOINT_EVENT_TYPES');
   const createItems =
     doc.paths?.['/v1/api-keys']?.post?.requestBody?.content?.['application/json']?.schema?.$ref;
   if (createItems !== '#/components/schemas/CreateApiKeyRequest') {
@@ -385,7 +379,9 @@ export function selfTest() {
           post: {
             requestBody: {
               content: {
-                'application/json': { schema: { $ref: '#/components/schemas/CreateApiKeyRequest' } },
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/CreateApiKeyRequest' },
+                },
               },
             },
           },
@@ -406,9 +402,8 @@ export function selfTest() {
 
 async function dumpRoutes() {
   const { buildApp } = await import('../apps/api/src/app.ts');
-  const { API_KEY_SCOPES, WEBHOOK_ENDPOINT_EVENT_TYPES } = await import(
-    '../packages/contracts/src/index.ts'
-  );
+  const { API_KEY_SCOPES, WEBHOOK_ENDPOINT_EVENT_TYPES } =
+    await import('../packages/contracts/src/index.ts');
   const app = buildApp({ allowDevLogin: false });
   try {
     await app.ready();
