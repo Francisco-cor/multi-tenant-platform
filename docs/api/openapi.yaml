@@ -2131,7 +2131,11 @@ components:
       type: apiKey
       in: header
       name: X-Api-Key
-      description: API key `pk_...`; las rutas que la aceptan comprueban el scope requerido por la operación.
+      description: |
+        API key `pk_...`; la operación exige que el scope incluya el permiso y
+        que el rol actual del propietario siga permitiéndolo (intersección
+        scope ∩ rol). Una degradación del propietario reduce la autoridad de
+        todas sus keys sin esperar a que se revoquen.
     webhookHmac:
       type: apiKey
       in: header

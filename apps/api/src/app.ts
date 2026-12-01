@@ -1416,6 +1416,16 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
       if (!context.apiKeyScopes?.includes(permission)) {
         throw new RequestProblem(403, 'FORBIDDEN', 'API key scope is insufficient');
       }
+      // Scopes are frozen when the key is created. A key must also stay within
+      // the permissions of its owner's *current* membership role, otherwise a
+      // demotion or a role change would leave the machine credential behind.
+      if (!rolesHavePermission(context.roles, permission)) {
+        throw new RequestProblem(
+          403,
+          'FORBIDDEN',
+          'API key owner no longer has this permission',
+        );
+      }
       return;
     }
     if (!rolesHavePermission(context.roles, permission)) {
