@@ -41,9 +41,7 @@ afterEach(() => {
 describe('middleware tenant resolution', () => {
   it('resolves a tenant from a real tenant host and signs with the local fallback', async () => {
     const { middleware } = await loadMiddleware(localProfile);
-    const response = await middleware(
-      requestTo(`http://${ACME_HOST}/login`, ACME_HOST),
-    );
+    const response = await middleware(requestTo(`http://${ACME_HOST}/login`, ACME_HOST));
 
     expect(response.headers.get('x-tenant-slug')).toBe('acme');
     // Next forwards the override request headers to the downstream handler.
