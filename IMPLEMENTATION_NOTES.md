@@ -134,3 +134,68 @@ TypeScript allowlists.
 A key whose frozen scope is wider than its owner's current role now returns 403
 instead of working. That is the point of the fix; mention it in the release
 notes (this branch does not edit `CHANGELOG.md`).
+
+## CI and developer tooling (F-08, F-11, F-24, F-24b, F-25, F-28, F-29)
+
+**F-11 — every script self-test runs.** `test:scripts` is now
+`node --test "scripts/*.test.mjs"` (the double quotes let Node expand the glob
+on Windows too). The suite goes from 28 to 36 tests; the eight
+`scripts/check-openapi.test.mjs` cases now execute in `quality` and locally.
+`docs/api/README.md` says so instead of advertising a command CI did not run.
+
+**F-24 — the link checker covers the published root docs.** The roots are built
+from every root `*.md`, plus `docs/` and `.github/`. The scan goes from 72 to 86
+markdown files with no broken links. Dated `IMPLEMENTATION_PLAN_*.md` files are
+deliberately not gated: they are session work plans, not published docs, and
+their provisional paths belong to the docs lane (F-09 deletes the 2026-11-28
+plan; WS-10 owns the 2026-12-01 plan and creates
+docs/audit/2026-12-01-second-pass.md). The two files currently carry four
+known dangling references, all listed here for the lead rather than fixed in
+this branch: packages/db/migrations/schema/0024..0028 and docs/demo.md in
+IMPLEMENTATION_PLAN_2026-11-28.md, and
+docs/audit/2026-12-01-second-pass.md plus docs/second-pass in
+IMPLEMENTATION_PLAN_2026-12-01.md. The checker prints which dated plans it
+skipped so the exclusion is visible.
+
+**F-24b — CI runs the checker.** `quality` has a `Docs link check` step
+(`node scripts/check-docs-links.mjs`) after the formatting check. It needs no
+network or services, and `quality` was already in `ci-gate.needs`, so the
+aggregator needs no change; action pins, permissions and fork semantics are
+untouched.
+
+**F-25 — all failure scenarios are indexed.** `docs/README.md` now lists all 16
+files under `docs/failure-scenarios/` (the five missing ones were
+`cache-rate-limit`, `cache-stale`, `hot-tenant`, `observability-trace` and
+`webhooks`), and the section no longer says "Destacados" while linking a subset.
+
+**F-28 — the rolling deploy check is conclusive and leaves no fixtures.** The
+API has no `DELETE /v1/branches/{id}` route, so the previous create-and-abandon
+approach cannot be made clean over HTTP. The check now probes one existing
+branch (or `SMOKE_BRANCH_SLUG`): it writes without `description` (old-client
+path), writes with it (new-client path), re-reads the list (COALESCE dual-read)
+and restores the original description in `finally`. The two dual-read `WARN`s
+are now failures, and `fail()` throws so cleanup always runs. The static check
+now reports and validates the current migration (0036 today) instead of relying
+only on the 2025-era `0012`; a destructive current migration without a
+`-- contract` marker fails. Tenant-scoped requests use the tenant hostname
+because Node's `fetch` forbids overriding `Host`; `SMOKE_TENANT_API_URL` covers
+deployments that serve the API on another origin.
+
+**F-29 — the build cache tracks the web environment.** The `build` task declares
+`SECURITY_PROFILE`, `INTERNAL_TENANT_SECRET`, `SESSION_COOKIE_DOMAIN`,
+`TENANT_BASE_DOMAIN`, `API_INTERNAL_URL`, `API_PUBLIC_URL`, `TENANT_ALLOWLIST`,
+`APP_NAME`, `SUPPORT_EMAIL`, `SUPPORTED_LOCALES`, `DEFAULT_LOCALE`, `STANDALONE`
+and `WEB_PUBLIC_URL`, matching the `process.env` reads in
+`apps/web/lib/{config,posture}.ts`, `apps/web/next.config.ts` and
+`apps/web/app/layout.tsx`. `test:integration` also declares
+`RUN_WEB_INTEGRATION`.
+
+**F-08 — the web integration target exists.** Added
+`apps/web/vitest.integration.config.ts`, gated on `RUN_WEB_INTEGRATION=1` with
+`passWithNoTests`, instead of dropping the script. Keeping the script means the
+documented root `pnpm test:integration` exercises the same workspace set as the
+other packages, and a future web integration test has a target without another
+root-script edit; the config exits 0 today because there are no
+`lib/**/*.integration.test.ts` files yet. Verified with
+`pnpm --filter @platform/web test:integration` and the root
+`pnpm test:integration`.
