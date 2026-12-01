@@ -35,7 +35,25 @@
   ],
   "tasks": {
     "dev": { "cache": false, "persistent": true },
-    "build": { "dependsOn": ["^build"], "outputs": ["dist/**", ".next/**"] },
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**", ".next/**"],
+      "env": [
+        "SECURITY_PROFILE",
+        "INTERNAL_TENANT_SECRET",
+        "SESSION_COOKIE_DOMAIN",
+        "TENANT_BASE_DOMAIN",
+        "API_INTERNAL_URL",
+        "API_PUBLIC_URL",
+        "TENANT_ALLOWLIST",
+        "APP_NAME",
+        "SUPPORT_EMAIL",
+        "SUPPORTED_LOCALES",
+        "DEFAULT_LOCALE",
+        "STANDALONE",
+        "WEB_PUBLIC_URL"
+      ]
+    },
     "typecheck": { "dependsOn": ["^typecheck"], "outputs": [] },
     "lint": { "dependsOn": ["^lint"], "outputs": [] },
     "test": {
@@ -56,6 +74,7 @@
         "RUN_WORKER_INTEGRATION",
         "RUN_API_INTEGRATION",
         "RUN_S3_INTEGRATION",
+        "RUN_WEB_INTEGRATION",
         "S3_PROVIDER"
       ]
     },

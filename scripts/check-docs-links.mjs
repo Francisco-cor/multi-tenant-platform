@@ -6,7 +6,20 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const roots = ['README.md', 'SECURITY.md', 'CONTRIBUTING.md', 'docs'];
+// Every root markdown file is published documentation and is gated, except the
+// dated implementation plans: those are session working documents whose
+// provisional paths belong to the docs workstream (F-09 removes the 2026-11-28
+// plan and WS-10 owns the 2026-12-01 one), so gating them here would couple this
+// check to another lane's in-flight edits.
+const inFlightPlan = /^IMPLEMENTATION_PLAN_\d{4}-\d{2}-\d{2}\.md$/u;
+const skippedPlans = readdirSync(root).filter((entry) => inFlightPlan.test(entry));
+const roots = [
+  ...readdirSync(root)
+    .filter((entry) => entry.endsWith('.md') && !inFlightPlan.test(entry))
+    .sort(),
+  'docs',
+  '.github',
+];
 const skipSchemes = /^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/iu;
 const pathLike =
   /^(?:docs|apps|packages|scripts|infra|k6|tests|\.github)\/[A-Za-z0-9._@/{}*<>|+-]+$/u;
@@ -60,5 +73,6 @@ if (failures.length > 0) {
 }
 
 console.log(
-  `[docs-links] OK: ${files.length} markdown files, no broken relative links or cited paths`,
+  `[docs-links] OK: ${files.length} markdown files, no broken relative links or cited paths` +
+    (skippedPlans.length > 0 ? ` (dated plans not gated: ${skippedPlans.sort().join(', ')})` : ''),
 );
