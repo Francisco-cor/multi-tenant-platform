@@ -213,6 +213,45 @@ export interface WorkerHealthServerOptions {
   metricsToken?: string | undefined;
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '::1', '[::1]']);
+
+export function isLoopbackHost(host: string): boolean {
+  return LOOPBACK_HOSTS.has(host) || host.startsWith('127.');
+}
+
+export interface WorkerHealthBindingOptions {
+  /** Configured bind address (`WORKER_HEALTH_HOST`); defaults to 0.0.0.0. */
+  host: string | undefined;
+  /** Configured scrape token (`WORKER_METRICS_TOKEN`); blank means unset. */
+  metricsToken: string | undefined;
+  productionLike: boolean;
+}
+
+export interface WorkerHealthBinding {
+  host: string;
+  metricsToken?: string | undefined;
+}
+
+/**
+ * Resolve the health-server bind address, failing closed when a production-like
+ * worker would expose an unauthenticated `/metrics` on a public interface. The
+ * old behaviour only logged a warning, so an unset `WORKER_METRICS_TOKEN`
+ * published queue/DLQ/outbox counters on all interfaces (B-28). A configured
+ * token keeps the historical `0.0.0.0` default; without one the listener may
+ * only bind loopback.
+ */
+export function resolveWorkerHealthBinding(
+  options: WorkerHealthBindingOptions,
+): WorkerHealthBinding {
+  const host = options.host?.trim() || '0.0.0.0';
+  const token = options.metricsToken?.trim();
+  if (token) return { host, metricsToken: token };
+  if (options.productionLike && !isLoopbackHost(host)) {
+    throw new Error('worker_metrics_token_required');
+  }
+  return { host };
+}
+
 export async function startWorkerHealthServer(
   state: WorkerReadinessState,
   queueFactory: () => QueueFactory | null,
