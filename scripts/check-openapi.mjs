@@ -226,10 +226,18 @@ export function loadRuntimeContract() {
     .find((entry) => entry.startsWith('OPENAPI_RUNTIME_JSON:'));
   if (!line) throw new Error('route dump did not return OPENAPI_RUNTIME_JSON');
   const parsed = JSON.parse(line.slice('OPENAPI_RUNTIME_JSON:'.length));
-  if (!Array.isArray(parsed.routes) || !Array.isArray(parsed.apiKeyScopes)) {
+  if (
+    !Array.isArray(parsed.routes) ||
+    !Array.isArray(parsed.apiKeyScopes) ||
+    !Array.isArray(parsed.webhookEndpointEvents)
+  ) {
     throw new Error('route dump returned an unexpected shape');
   }
-  return { routes: new Set(parsed.routes), apiKeyScopes: parsed.apiKeyScopes };
+  return {
+    routes: new Set(parsed.routes),
+    apiKeyScopes: parsed.apiKeyScopes,
+    webhookEndpointEvents: parsed.webhookEndpointEvents,
+  };
 }
 
 function sameStringSet(left, right) {
@@ -258,6 +266,11 @@ export function auditContractEnums(doc, runtime) {
     }
   };
   check('ApiKeyScope', runtime.apiKeyScopes, 'API_KEY_SCOPES');
+  check(
+    'WebhookEventType',
+    runtime.webhookEndpointEvents,
+    'WEBHOOK_ENDPOINT_EVENT_TYPES',
+  );
   const createItems =
     doc.paths?.['/v1/api-keys']?.post?.requestBody?.content?.['application/json']?.schema?.$ref;
   if (createItems !== '#/components/schemas/CreateApiKeyRequest') {
@@ -266,6 +279,17 @@ export function auditContractEnums(doc, runtime) {
   const scopesItems = doc.components?.schemas?.CreateApiKeyRequest?.properties?.scopes?.items?.$ref;
   if (scopesItems !== '#/components/schemas/ApiKeyScope') {
     errors.push('CreateApiKeyRequest.scopes.items must reference ApiKeyScope');
+  }
+  const webhookItems = [
+    ['WebhookEndpoint', 'components/schemas'],
+    ['CreateWebhookEndpointRequest', 'components/schemas'],
+    ['UpdateWebhookEndpointRequest', 'components/schemas'],
+  ];
+  for (const [name] of webhookItems) {
+    const ref = doc.components?.schemas?.[name]?.properties?.events?.items?.$ref;
+    if (ref !== '#/components/schemas/WebhookEventType') {
+      errors.push(`${name}.events.items must reference WebhookEventType`);
+    }
   }
   return errors;
 }
@@ -350,6 +374,7 @@ export function selfTest() {
       components: {
         schemas: {
           ApiKeyScope: { enum: ['orders:read'] },
+          WebhookEventType: { enum: ['order.paid'] },
           CreateApiKeyRequest: {
             properties: { scopes: { items: { $ref: '#/components/schemas/ApiKeyScope' } } },
           },
@@ -367,7 +392,11 @@ export function selfTest() {
         },
       },
     },
-    { routes: [], apiKeyScopes: ['orders:read', 'orders:create'] },
+    {
+      routes: [],
+      apiKeyScopes: ['orders:read', 'orders:create'],
+      webhookEndpointEvents: ['order.paid'],
+    },
   );
   if (!enumMismatch.some((error) => error.includes('ApiKeyScope.enum'))) {
     throw new Error('self-test: enum drift not detected');
@@ -377,12 +406,18 @@ export function selfTest() {
 
 async function dumpRoutes() {
   const { buildApp } = await import('../apps/api/src/app.ts');
-  const { API_KEY_SCOPES } = await import('../packages/contracts/src/index.ts');
+  const { API_KEY_SCOPES, WEBHOOK_ENDPOINT_EVENT_TYPES } = await import(
+    '../packages/contracts/src/index.ts'
+  );
   const app = buildApp({ allowDevLogin: false });
   try {
     await app.ready();
     const routes = parsePrintRoutes(app.printRoutes({ commonPrefix: false }));
-    const payload = { routes: [...routes].sort(), apiKeyScopes: [...API_KEY_SCOPES] };
+    const payload = {
+      routes: [...routes].sort(),
+      apiKeyScopes: [...API_KEY_SCOPES],
+      webhookEndpointEvents: [...WEBHOOK_ENDPOINT_EVENT_TYPES],
+    };
     process.stdout.write(`OPENAPI_RUNTIME_JSON:${JSON.stringify(payload)}\n`);
   } finally {
     await app.close();

@@ -13,7 +13,12 @@ import {
 } from '@platform/auth';
 import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { API_VERSION, ApiKeyScopeSchema, metaResponse } from '@platform/contracts';
+import {
+  API_VERSION,
+  ApiKeyScopeSchema,
+  WebhookEndpointEventSchema,
+  metaResponse,
+} from '@platform/contracts';
 import {
   ISO_4217_CURRENCIES,
   PERMISSIONS,
@@ -296,7 +301,7 @@ const WebhookEndpointCreateSchema = z
       .max(2048)
       .refine((v) => v.startsWith('https://'), 'must be https'),
     secret: z.string().min(8).max(128).optional(),
-    events: z.array(z.string().min(3).max(80)).min(1).max(20),
+    events: z.array(WebhookEndpointEventSchema).min(1).max(20),
     status: z.enum(['active', 'disabled']).optional(),
   })
   .strict();
@@ -308,7 +313,7 @@ const WebhookEndpointUpdateSchema = z
       .max(2048)
       .refine((v) => v.startsWith('https://'), 'must be https')
       .optional(),
-    events: z.array(z.string().min(3).max(80)).min(1).max(20).optional(),
+    events: z.array(WebhookEndpointEventSchema).min(1).max(20).optional(),
     status: z.enum(['active', 'disabled', 'dead_letter']).optional(),
   })
   .strict();

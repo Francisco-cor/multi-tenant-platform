@@ -1,7 +1,7 @@
 # Runbook — Webhooks y automatizaciones (Fase 9)
 
 - Owner: `platform-worker`
-- Última revisión: 2026-11-13
+- Última revisión: 2026-12-01
 
 ## Objetivo
 
@@ -9,10 +9,10 @@ Operar endpoints, entregas, inbound dedupe y automatizaciones sin exponer secret
 
 ## Contratos
 
-- **Endpoints outbound**: `POST /v1/webhooks/endpoints` `{url:https://, events:[order.paid,...], secret?}` → `{endpoint, secret}` (secret solo al crear). `GET /v1/webhooks/endpoints` lista tenant-scoped. `PATCH /v1/webhooks/endpoints/:id` `{url,events,status}` versionado. `DELETE` → `status deleted`. Requiere `webhooks:manage` (owner/admin/manager no, operator no). `url` must https, `events` subset de `order.created|order.paid|payment.paid|file.ready|inventory.reserved|generic`.
+- **Endpoints outbound**: `POST /v1/webhooks/endpoints` `{url:https://, events:[order.paid,...], secret?}` → `{endpoint, secret}` (secret solo al crear). `GET /v1/webhooks/endpoints` lista tenant-scoped. `PATCH /v1/webhooks/endpoints/:id` `{url,events,status}` versionado. `DELETE` → `status deleted`. Requiere `webhooks:manage` (owner/admin/manager no, operator no). `url` must https, `events` debe usar el enum `WebhookEventType` (las claves de `EVENT_CONTRACTS` más los comodines `*` y `generic`). `file.ready` es un alias de trigger de automatizaciones, no un evento emitido, y se rechaza.
 - **Entregas**: `GET /v1/webhooks/deliveries?endpointId=&limit=` tenant-scoped (`webhooks:read`). `GET /v1/webhooks/deliveries/:id` → `{id,endpointId,eventId,eventType,status,attempts}` sin secret. `POST /v1/webhooks/deliveries/:id/replay` → nuevo `pending` con mismo `eventId`, requiere `webhooks:replay` + `owner/admin` + audit `webhookReplay`. Estados: `pending|retrying|delivered|failed|dead_letter|disabled`.
 - **Inbound**: `POST /v1/webhooks/inbound` headers `X-Webhook-Timestamp` (sec) + `X-Webhook-Signature: v1,hmac` + `X-Tenant-Id` opcional, body `{eventId, tenantId, source?, payload}`. El `tenantId` debe estar dentro del cuerpo firmado; el header solo se compara. Verificación `HMAC sha256(secret, timestamp.rawBody)` antes de parse, tolerance 5m. Dedupe `inbound_webhook_events(tenant_id,event_id) UNIQUE` → `already_processed`. Secret nunca en logs/UI.
-- **Api keys M2M**: `POST /v1/api-keys` `{name, scopes:[webhooks:read], expiresInMs?}` → `{apiKey:{id,prefix,name,scopes}, raw:pk_...}`. `GET /v1/api-keys` lista, `DELETE /v1/api-keys/:id` revoke. Requiere `webhooks:manage` + `owner/admin`. Scopes subset de `webhooks:read|orders:read|...`.
+- **Api keys M2M**: `POST /v1/api-keys` `{name, scopes:[webhooks:read], expiresInMs?}` → `{apiKey:{id,prefix,name,scopes}, raw:pk_...}`. `GET /v1/api-keys` lista, `DELETE /v1/api-keys/:id` revoke. Requiere `api_keys:manage`/`api_keys:read` (owner/admin). Scopes subset del enum `ApiKeyScope`. La autoridad efectiva de una key es la intersección del scope con los permisos del rol actual de su propietario: una degradación recorta la key sin esperar a revocarla.
 - **Automatizaciones**: `POST /v1/automations` `{trigger:order.paid, action:{type:log|webhook|noop, params:{}}, version:1}` validado `validateAutomation`, `GET /v1/automations` tenant-scoped. No `eval`, solo objetos versionados. Requiere `automations:manage/read`.
 
 ## Verificación rápida

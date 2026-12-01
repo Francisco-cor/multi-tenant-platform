@@ -272,7 +272,34 @@ export function validateEventEnvelope(input: unknown): z.infer<typeof EventEnvel
   return envelope;
 }
 
-export const PLATFORM_EVENT_TYPES = Object.keys(EVENT_CONTRACTS) as PlatformEventType[];
+export const PLATFORM_EVENT_TYPES = Object.keys(EVENT_CONTRACTS) as [
+  PlatformEventType,
+  ...PlatformEventType[],
+];
+
+/** Wildcards the webhook fan-out in `packages/db/src/outbox.ts` honours. */
+export const WEBHOOK_ENDPOINT_EVENT_WILDCARDS = ['*', 'generic'] as const;
+
+/**
+ * Events an outbound webhook endpoint may subscribe to. The producers emit the
+ * keys of `EVENT_CONTRACTS`, so anything else (including the historical
+ * `file.ready` trigger alias) would never match a delivery. Kept in contracts
+ * so the HTTP schema and the published OpenAPI enum share one allowlist.
+ */
+export const WEBHOOK_ENDPOINT_EVENT_TYPES = [
+  ...PLATFORM_EVENT_TYPES,
+  ...WEBHOOK_ENDPOINT_EVENT_WILDCARDS,
+] as const;
+export type WebhookEndpointEventType = (typeof WEBHOOK_ENDPOINT_EVENT_TYPES)[number];
+
+export const WebhookEndpointEventSchema = z.enum(WEBHOOK_ENDPOINT_EVENT_TYPES);
+
+export function isWebhookEndpointEvent(value: unknown): value is WebhookEndpointEventType {
+  return (
+    typeof value === 'string' &&
+    (WEBHOOK_ENDPOINT_EVENT_TYPES as readonly string[]).includes(value)
+  );
+}
 
 /**
  * Automation triggers were historically a separate catalogue. `file.ready` is

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { encryptWebhookSecret } from '@platform/config';
+import { isWebhookEndpointEvent } from '@platform/contracts';
 import { sql, writeOutboxEvent } from '@platform/db';
 import { createDatabase, withTenantTransaction, type DatabaseHandle } from '@platform/db';
 import type { StoreTenantContext } from './identity-store.js';
@@ -49,18 +50,6 @@ export interface CreateEndpointInput {
   createdBy: string;
 }
 
-const ALLOWED_EVENTS = new Set([
-  'order.created',
-  'order.paid',
-  'order.failed',
-  'payment.paid',
-  'payment.failed',
-  'payment.created',
-  'file.ready',
-  'inventory.reserved',
-  'generic',
-]);
-
 export function hashSecret(secret: string): string {
   return createHash('sha256').update(secret).digest('hex');
 }
@@ -71,8 +60,8 @@ export function validateUrl(url: string): void {
 
 export function validateEvents(events: string[]): void {
   if (!Array.isArray(events) || events.length === 0) throw new Error('webhook_events_required');
-  for (const e of events) {
-    if (!ALLOWED_EVENTS.has(e) && e !== '*') throw new Error(`webhook_event_invalid:${e}`);
+  for (const event of events) {
+    if (!isWebhookEndpointEvent(event)) throw new Error(`webhook_event_invalid:${event}`);
   }
 }
 

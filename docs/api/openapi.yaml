@@ -2729,6 +2729,36 @@ components:
         reason:
           type: string
           description: Motivo cuando el estado es `unresolved`.
+    WebhookEventType:
+      type: string
+      description: |
+        Eventos que produce el outbox más los comodines `*` (todos) y `generic`.
+        Los alias de trigger como `file.ready` no son eventos emitidos.
+      enum:
+        - file.created
+        - inventory.reserved
+        - order.created
+        - order.paid
+        - order.failed
+        - order.reconciled_paid
+        - payment.created
+        - payment.paid
+        - payment.failed
+        - payment.unknown
+        - payment.webhook_paid
+        - payment.webhook_failed
+        - payment.webhook_unknown
+        - payment.reconciled_paid
+        - payment.reconciled_failed
+        - payment.reconciled_unknown
+        - payment.paid_after_failure
+        - payment.reconciliation_required
+        - order.paid_after_failure
+        - webhook.created
+        - webhook.secret_rotated
+        - webhook.replayed
+        - '*'
+        - generic
     WebhookEndpoint:
       type: object
       required: [id, url, events, status, version]
@@ -2737,7 +2767,7 @@ components:
         url: { type: string, format: uri, pattern: '^https://' }
         events:
           type: array
-          items: { type: string }
+          items: { $ref: '#/components/schemas/WebhookEventType' }
         status: { type: string, enum: [active, disabled, dead_letter] }
         version: { type: integer, minimum: 1 }
     WebhookEndpointResponse:
@@ -2780,7 +2810,7 @@ components:
           type: array
           minItems: 1
           maxItems: 20
-          items: { type: string, minLength: 3, maxLength: 80 }
+          items: { $ref: '#/components/schemas/WebhookEventType' }
         status: { type: string, enum: [active, disabled] }
     UpdateWebhookEndpointRequest:
       type: object
@@ -2791,7 +2821,7 @@ components:
           type: array
           minItems: 1
           maxItems: 20
-          items: { type: string, minLength: 3, maxLength: 80 }
+          items: { $ref: '#/components/schemas/WebhookEventType' }
         status: { type: string, enum: [active, disabled, dead_letter] }
     WebhookDeliverySummary:
       type: object

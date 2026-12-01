@@ -110,7 +110,7 @@ describe('webhooks — tenant isolation, HMAC, dedupe, replay', () => {
     });
     expect(badUrl.statusCode).toBe(400);
 
-    // Invalid event ->400
+    // Unknown event ->400 VALIDATION_ERROR, not a silently-dead subscription.
     const badEvent = await app.inject({
       method: 'POST',
       url: '/v1/webhooks/endpoints',
@@ -118,6 +118,25 @@ describe('webhooks — tenant isolation, HMAC, dedupe, replay', () => {
       payload: { url: 'https://example.com/hook2', events: ['invalid.event'] },
     });
     expect(badEvent.statusCode).toBe(400);
+    expect(badEvent.json().error.code).toBe('VALIDATION_ERROR');
+
+    // A trigger alias is not an emitted event and must not be accepted.
+    const aliasEvent = await app.inject({
+      method: 'POST',
+      url: '/v1/webhooks/endpoints',
+      headers: { host: 'acme.app.localhost', cookie: acmeCookie },
+      payload: { url: 'https://example.com/hook-alias', events: ['file.ready'] },
+    });
+    expect(aliasEvent.statusCode).toBe(400);
+
+    // Both wildcards the fan-out honours stay valid.
+    const wildcard = await app.inject({
+      method: 'POST',
+      url: '/v1/webhooks/endpoints',
+      headers: { host: 'acme.app.localhost', cookie: acmeCookie },
+      payload: { url: 'https://example.com/hook-star', events: ['*', 'generic'] },
+    });
+    expect(wildcard.statusCode).toBe(201);
 
     // Operator cannot create (requires webhooks:manage -> operator lacks)
     const opCookie = await loginAs(app, 'user-acme-only'); // operator
