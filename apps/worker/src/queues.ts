@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import { isJobInProgressError, isJobTimeoutError, queueConfig } from './processor.js';
+import {
+  isJobHandlerStuckError,
+  isJobInProgressError,
+  isJobTimeoutError,
+  queueConfig,
+} from './processor.js';
 
 export const QUEUES = ['files', 'inventory', 'orders', 'webhooks', 'emails', 'generic'] as const;
 export type QueueName = (typeof QUEUES)[number];
@@ -353,13 +358,18 @@ export async function createBullMqFactory(redisUrl: string): Promise<QueueFactor
                   maxAttempts: Math.max(1, Number(job.opts.attempts ?? 1)),
                 });
               } catch (error) {
-                // Timeouts are retried on a delay, not immediately and not with
-                // the previous attempt still running (P1-5). A concurrent
-                // duplicate is also just deferred (P2-5).
-                if (isJobTimeoutError(error) || isJobInProgressError(error)) {
-                  const delay = isJobTimeoutError(error)
-                    ? JOB_TIMEOUT_REDELIVERY_MS
-                    : JOB_IN_PROGRESS_REDELIVERY_MS;
+                // Timeouts and handlers that ignored the abort are retried on a
+                // delay, not immediately and not with the previous attempt still
+                // (possibly) running (P1-5, B-08). A concurrent duplicate is
+                // also just deferred (P2-5).
+                if (
+                  isJobTimeoutError(error) ||
+                  isJobHandlerStuckError(error) ||
+                  isJobInProgressError(error)
+                ) {
+                  const delay = isJobInProgressError(error)
+                    ? JOB_IN_PROGRESS_REDELIVERY_MS
+                    : JOB_TIMEOUT_REDELIVERY_MS;
                   const token = job.token as string | undefined;
                   if (token) {
                     await job.moveToDelayed(Date.now() + delay, token);

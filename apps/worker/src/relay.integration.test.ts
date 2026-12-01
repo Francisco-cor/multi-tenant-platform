@@ -29,7 +29,6 @@ suite('outbox relay with a real BullMQ failed job (B-05)', () => {
   let relayDatabase: DatabaseHandle;
   let queueFactory: QueueFactory | null = null;
   let rawQueue: import('bullmq').Queue | null = null;
-  let worker: import('bullmq').Worker | null = null;
   let redisUrl = '';
   const tenantId = randomUUID();
   const eventId = randomUUID();
@@ -64,7 +63,7 @@ suite('outbox relay with a real BullMQ failed job (B-05)', () => {
     // Produce the terminal state the old relay mistook for "published".
     const { Queue, Worker } = await import('bullmq');
     rawQueue = new Queue('orders', { connection: { url: redisUrl } });
-    worker = new Worker(
+    const failureWorker = new Worker(
       'orders',
       async () => {
         throw new Error('forced_integration_failure');
@@ -73,7 +72,7 @@ suite('outbox relay with a real BullMQ failed job (B-05)', () => {
     );
     const failed = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('job_did_not_fail_in_time')), 10_000);
-      worker!.on('failed', (job) => {
+      failureWorker.on('failed', (job) => {
         if (job?.id !== jobId) return;
         clearTimeout(timer);
         resolve();
@@ -85,8 +84,7 @@ suite('outbox relay with a real BullMQ failed job (B-05)', () => {
       removeOnFail: false,
     });
     await failed;
-    await worker.close();
-    worker = null;
+    await failureWorker.close();
     const state = await rawQueue.getJob(jobId);
     expect(await state?.getState()).toBe('failed');
 
@@ -100,7 +98,6 @@ suite('outbox relay with a real BullMQ failed job (B-05)', () => {
       await rawQueue.remove(jobId).catch(() => undefined);
       await rawQueue.close().catch(() => undefined);
     }
-    if (worker) await worker.close().catch(() => undefined);
     if (queueFactory) await queueFactory.closeAll().catch(() => undefined);
     if (relayDatabase) await relayDatabase.close();
     if (admin) {

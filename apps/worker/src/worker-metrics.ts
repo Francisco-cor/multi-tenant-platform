@@ -10,6 +10,7 @@ export type WorkerCounterName =
   | 'job_lease_renewals_total'
   | 'job_lease_lost_total'
   | 'job_timeouts_total'
+  | 'job_handler_stuck_total'
   | 'job_in_progress_total'
   | 'job_release_failures_total'
   | 'maintenance_enqueue_failures_total'

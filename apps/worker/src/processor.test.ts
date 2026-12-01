@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JobInProgressError } from './dedup.js';
-import { JobTimeoutError, processJob, queueConfig, QUEUE_CONFIG } from './processor.js';
+import {
+  JOB_HANDLER_STUCK_GRACE_MS,
+  JobHandlerStuckError,
+  JobTimeoutError,
+  processJob,
+  queueConfig,
+  QUEUE_CONFIG,
+} from './processor.js';
 import type { JobPayload } from './queues.js';
 import { createFakeDatabase } from './testing/fakeDatabase.js';
+import { workerMetrics } from './worker-metrics.js';
 
 const payload: JobPayload = {
   tenantId: '11111111-1111-4111-8111-111111111111',
@@ -83,6 +91,26 @@ describe('job processor timeout', () => {
     await vi.advanceTimersByTimeAsync(20);
     await assertion;
     expect(aborted).toBe(true);
+  });
+
+  it('releases the processor but keeps the lease when a handler ignores the abort signal (B-08)', async () => {
+    vi.useFakeTimers();
+    workerMetrics.reset();
+    const fake = claimedDatabase();
+
+    const running = processJob(fake.handle, 'job-stuck', payload, {
+      queue: 'orders',
+      timeoutMs: 10,
+      handler: () => new Promise<never>(() => undefined),
+    });
+    const assertion = expect(running).rejects.toBeInstanceOf(JobHandlerStuckError);
+    await vi.advanceTimersByTimeAsync(10 + JOB_HANDLER_STUCK_GRACE_MS + 1);
+    await assertion;
+
+    expect(workerMetrics.getCounter('job_handler_stuck_total')).toBe(1);
+    // The hung handler may still complete its side effects: do not release the
+    // dedupe claim and let the lease expire instead.
+    expect(fake.queries.some((q) => q.includes('delete from processed_jobs'))).toBe(false);
   });
 
   it('does not write a DLQ row for job_in_progress on the last attempt (P2-5)', async () => {

@@ -51,9 +51,28 @@ export class JobTimeoutError extends Error {
   }
 }
 
+/**
+ * The handler was aborted but never settled. Its BullMQ slot and its dedupe
+ * lease are kept until the handler (or the lease) expires; only the processor
+ * is released so the queue can move on.
+ */
+export class JobHandlerStuckError extends Error {
+  constructor() {
+    super('job_handler_stuck');
+    this.name = 'JobHandlerStuckError';
+  }
+}
+
 export function isJobTimeoutError(error: unknown): error is JobTimeoutError {
   return (
     error instanceof JobTimeoutError || (error as { message?: string })?.message === 'job_timeout'
+  );
+}
+
+export function isJobHandlerStuckError(error: unknown): error is JobHandlerStuckError {
+  return (
+    error instanceof JobHandlerStuckError ||
+    (error as { message?: string })?.message === 'job_handler_stuck'
   );
 }
 
@@ -80,30 +99,58 @@ async function writeFinalFailureToDlq(
 }
 
 /**
- * Run `fn` with a deadline. The signal is aborted on timeout but the returned
- * promise only settles once `fn` settles, so the dedupe claim is never released
- * while the previous attempt is still running (P1-5).
+ * Grace period after the deadline aborts the signal before a handler that
+ * ignores it is declared stuck. Long enough to let well-behaved I/O unwind,
+ * short enough that a hung handler cannot pin a queue slot.
+ */
+export const JOB_HANDLER_STUCK_GRACE_MS = 5_000;
+
+/**
+ * Run `fn` with a deadline. The signal is aborted on timeout; a handler that
+ * settles within {@link JOB_HANDLER_STUCK_GRACE_MS} keeps the current
+ * behaviour (timeout wins, no release while it runs). A handler that never
+ * settles is rejected as {@link JobHandlerStuckError} so one hung promise
+ * cannot hold a BullMQ concurrency slot forever (B-08). The caller keeps the
+ * dedupe lease: a late completion must not overlap a concurrent retry.
  */
 export async function runWithTimeout<T>(
   fn: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
+  stuckGraceMs: number = JOB_HANDLER_STUCK_GRACE_MS,
 ): Promise<T> {
   const controller = new AbortController();
   let timedOut = false;
-  const timer =
-    timeoutMs > 0
-      ? setTimeout(() => {
-          timedOut = true;
-          controller.abort(new JobTimeoutError());
-        }, timeoutMs)
-      : null;
-  timer?.unref?.();
+  let timeoutTimer: NodeJS.Timeout | null = null;
+  let graceTimer: NodeJS.Timeout | null = null;
+
+  const handler = Promise.resolve()
+    .then(() => fn(controller.signal))
+    // The handler may settle after the deadline decision; its late rejection
+    // must not become an unhandled rejection.
+    .then(
+      (value) => ({ settled: true as const, value }),
+      (error: unknown) => ({ settled: false as const, error }),
+    );
+
+  const deadline = new Promise<never>((_resolve, reject) => {
+    if (timeoutMs <= 0) return;
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new JobTimeoutError());
+      graceTimer = setTimeout(() => reject(new JobHandlerStuckError()), stuckGraceMs);
+      graceTimer.unref?.();
+    }, timeoutMs);
+    timeoutTimer.unref?.();
+  });
+
   try {
-    const result = await fn(controller.signal);
+    const outcome = await Promise.race([handler, deadline]);
     if (timedOut) throw new JobTimeoutError();
-    return result;
+    if (!outcome.settled) throw outcome.error;
+    return outcome.value;
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timeoutTimer) clearTimeout(timeoutTimer);
+    if (graceTimer) clearTimeout(graceTimer);
   }
 }
 
@@ -143,7 +190,12 @@ export async function processJob(
               (signal) => handler(payload, { tenantId: payload.tenantId, jobId, signal }),
               timeoutMs,
             ),
-          options.lease ?? {},
+          {
+            ...(options.lease ?? {}),
+            // A stuck handler still owns its dedupe row: releasing it here would
+            // let a retry overlap the promise that never settled (B-08).
+            keepLeaseOnError: (error) => isJobHandlerStuckError(error),
+          },
         ),
     );
   } catch (error) {
@@ -161,6 +213,14 @@ export async function processJob(
     // delayed re-delivery instead of an immediate concurrent retry (P1-5).
     if (error instanceof JobTimeoutError) {
       workerMetrics.increment('job_timeouts_total');
+      metrics.recordRetry(options.queue);
+      throw error;
+    }
+
+    // A handler that ignored the abort signal no longer holds the queue slot.
+    // Its dedupe lease is deliberately left to expire (B-08).
+    if (error instanceof JobHandlerStuckError) {
+      workerMetrics.increment('job_handler_stuck_total');
       metrics.recordRetry(options.queue);
       throw error;
     }

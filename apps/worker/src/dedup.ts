@@ -317,6 +317,12 @@ export async function releaseOwnedJobs(db: DatabaseHandle): Promise<number> {
 export interface WithDedupOptions {
   leaseRenewalMs?: number;
   onLeaseLost?: (jobId: string) => void;
+  /**
+   * Return true when the failed attempt still owns the work (e.g. a handler
+   * that ignored the abort signal). The claim is then left for the lease to
+   * expire instead of being released while that handler may still run.
+   */
+  keepLeaseOnError?: (error: unknown) => boolean;
 }
 
 /**
@@ -354,7 +360,10 @@ export async function withDedup<T>(
     return { deduped: false, result };
   } catch (error) {
     // A lost lease owns this row now: deleting it would release the new owner's claim.
-    if (!(error instanceof JobLeaseLostError) && !heartbeat.lost()) {
+    // A handler that ignored its abort signal also still owns the row (B-08).
+    const keepLease =
+      error instanceof JobLeaseLostError || options.keepLeaseOnError?.(error) === true;
+    if (!keepLease && !heartbeat.lost()) {
       await releaseJob(db, lease).catch((releaseError: unknown) => {
         workerMetrics.increment('job_release_failures_total');
         logger.error(
