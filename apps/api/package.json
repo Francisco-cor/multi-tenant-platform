@@ -13,8 +13,8 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@fastify/cors": "^11.3.0",
-    "@fastify/helmet": "^13.1.1",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/helmet": "^13.2.0",
     "@platform/auth": "workspace:*",
     "@platform/config": "workspace:*",
     "@platform/contracts": "workspace:*",
@@ -29,7 +29,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
-    "tsx": "^4.19.2",
+    "tsx": "^4.23.15",
     "vitest": "^3.2.4"
   }
 }
