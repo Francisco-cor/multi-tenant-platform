@@ -10,6 +10,69 @@ Versions are release tags; the current package version is `0.1.0`.
 
 ### Added
 
+- Concurrency-safe keyset cursors: the cursor carries PostgreSQL's exact
+  timestamp text, so rows sharing a millisecond stay reachable; the last full
+  page no longer emits a dangling cursor, and members and webhook deliveries
+  are paginated.
+- Dedicated permissions for API keys, feature flags and DLQ operations, with a
+  route-to-permission manifest and a test that fails when a tenant route
+  declares none. API-key scopes and webhook event names are now published
+  enums validated against a single source.
+- A read-only `SECURITY DEFINER` helper (`platform_due_tenants`) that lets the
+  worker discover tenants with due maintenance work without widening the
+  worker role's table grants.
+- Root loading boundary, "load more" pagination on orders, and an explicit
+  latest-N label on the dashboard instead of a capped value presented as a
+  total.
+
+### Changed
+
+- The web tier now resolves its security posture with the same fail-closed rule
+  as the API and worker (`SECURITY_PROFILE`, falling back to `NODE_ENV`): an
+  unset or misspelled value behaves as deployed, so Secure cookies, host-only
+  cookie scope, HSTS, strict CSP and dev-login gating no longer degrade
+  silently. A deployed profile without `INTERNAL_TENANT_SECRET` refuses to sign
+  the tenant proof instead of falling back to the development literal.
+- API-key authority is bounded by the owner's current role: a key created by an
+  owner who is later demoted stops granting the permission the role lost. Keys
+  with a scope wider than their owner's role now return 403.
+- API-key `last_used_at` is refreshed at most once a minute instead of on every
+  request.
+- API failures in the web tier render the error boundary with a retry instead
+  of an empty account, and server-side API calls time out.
+
+### Fixed
+
+- Reservation expiry, payment reconciliation and file GC run per tenant as
+  `platform_app`; they previously failed with `42501` because `platform_worker`
+  has no rights on tenant tables, so stock was never released and payments were
+  never reconciled.
+- Three worker statements bound arrays with `any(${array})`, which PostgreSQL
+  rejects with `42846`; they now bind an `IN` list, so the outbox redrive and
+  the expiry/GC write-backs work.
+- `schema/0031` no longer collides with `indexes/0007` on the reservation order
+  foreign key: an ordering shim plus a repair migration converge every upgrade
+  state on the composite `(tenant_id, order_id)` key, and a catalog test
+  rejects single-column tenant FKs.
+- The outbox relay no longer marks an event `done` when its BullMQ job is
+  already `failed`; it re-queues the job and counts the requeue.
+- Dead-letter redrives are bounded, scheduler readiness follows a successful
+  maintenance tick instead of enqueue success, and a handler that ignores its
+  abort signal can no longer hold its BullMQ slot forever.
+- `x-request-id` is sanitised before it becomes a log and audit identifier, and
+  the worker metrics token is compared in constant time from a single source.
+- The migration analyzer classifies destructive statements by kind and the
+  Drizzle schema mirrors every migrated table.
+- `scripts/check-openapi.test.mjs` runs in CI, the documentation link checker
+  scans every published markdown file and runs in CI, and `turbo` tracks the
+  environment variables the web build reads.
+
+### Security
+
+- The production CSP/HSTS suite (`tests/e2e/prod-headers.spec.ts`) now runs in
+  CI as the `prod-headers` job instead of being ignored by the only Playwright
+  config CI used.
+
 - Order checkout can link an active inventory reservation (`reservationId`) in
   the same transaction as the order; the worker consumes it on payment, and
   explicit `release`/`consume` endpoints cover the remaining transitions.

@@ -7,6 +7,19 @@
 >
 > Estado: **propuesto y en ejecución**.
 
+## 0. Estado de ejecución
+
+Esta sesión se cerró antes de tiempo, a petición del usuario, con `main` pusheado y verde.
+
+- **Ejecutadas y mergeadas:** fases 1, 2, 3 y 4 completas — 8 workstreams, 8 merges, 72 commits,
+  64 hallazgos cerrados de 82.
+- **No ejecutadas:** fase 5 (identidad y documentación/OSS) y fase 6 (observabilidad y pulido de
+  UI). Las ramas se cortaron y se descartaron sin commits; hay que rehacerlas desde `main`.
+- **Siguiente paso concreto:** los cinco P2 abiertos son B-06 (re-invitación), B-09 (etiquetas de
+  métrica), B-10 (readiness y lag del outbox), B-11 (email de invitación y reenvío) y F-09 (el plan
+  de 2026-11-28 sigue en la raíz). El detalle de todo lo que queda, con su razón, está en
+  [`docs/audit/2026-12-01-second-pass.md`](docs/audit/2026-12-01-second-pass.md#qué-queda-abierto).
+
 ## 1. Resumen ejecutivo
 
 La plataforma está en mucho mejor estado que un proyecto de referencia medio: el aislamiento
