@@ -168,6 +168,11 @@ export interface MembershipUserView {
   } | null;
 }
 
+export interface MembershipPage {
+  items: MembershipUserView[];
+  nextCursor: string | null;
+}
+
 export interface IdentityStore {
   getUser(userId: string): UserRecord | PromiseLike<UserRecord | null> | null;
   upsertOidcUser(identity: OidcIdentity): UserRecord | PromiseLike<UserRecord>;
@@ -203,7 +208,8 @@ export interface IdentityStore {
    */
   listMembershipsWithUsers(
     context: StoreTenantContext,
-  ): MembershipUserView[] | PromiseLike<MembershipUserView[]>;
+    options?: { limit?: number | undefined; cursor?: string | undefined },
+  ): MembershipPage | PromiseLike<MembershipPage>;
   listBranches(context: StoreTenantContext): BranchRecord[] | PromiseLike<BranchRecord[]>;
   createBranch?(
     context: StoreTenantContext,
@@ -495,8 +501,19 @@ export class InMemoryIdentityStore {
 
   listMembershipsWithUsers(
     contextOrOrganizationId: StoreTenantContext | string,
-  ): MembershipUserView[] {
-    return this.listMembershipsForOrganization(contextOrOrganizationId).map((membership) => {
+    options: { limit?: number | undefined; cursor?: string | undefined } = {},
+  ): MembershipPage {
+    const all = this.listMembershipsForOrganization(contextOrOrganizationId);
+    const cursor = decodePageCursor(options.cursor);
+    let start = 0;
+    if (cursor) {
+      const index = all.findIndex((membership) => membership.id === cursor.id);
+      if (index >= 0) start = index + 1;
+    }
+    const limit = Math.min(Math.max(options.limit ?? 100, 1), 100);
+    const page = all.slice(start, start + limit + 1);
+    const hasMore = page.length > limit;
+    const items = (hasMore ? page.slice(0, limit) : page).map((membership) => {
       const user = this.users.get(membership.userId) ?? null;
       return {
         membership,
@@ -510,6 +527,10 @@ export class InMemoryIdentityStore {
           : null,
       };
     });
+    const last = items[items.length - 1];
+    const nextCursor =
+      hasMore && last ? encodePageCursor({ createdAt: 0, id: last.membership.id }) : null;
+    return { items, nextCursor };
   }
 
   listBranches(contextOrOrganizationId: StoreTenantContext | string): BranchRecord[] {

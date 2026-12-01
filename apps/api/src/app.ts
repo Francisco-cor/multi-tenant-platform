@@ -226,6 +226,11 @@ const PageQuerySchema = z
     cursor: z.string().min(1).max(512).optional(),
   })
   .strict();
+// Small tenants keep the previous "all members" response by default; larger
+// ones can follow nextCursor. The cap matches the other list endpoints.
+const MembersPageQuerySchema = PageQuerySchema.extend({
+  limit: z.coerce.number().int().min(1).max(100).default(100),
+});
 const FilePresignSchema = z
   .object({
     filename: z
@@ -1974,13 +1979,22 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     const context = await requireTenantContext(request);
     await enforceTenantRateLimit(request, reply, context);
     requirePermission(context, 'members:read');
-    const cacheKey = buildCacheKey(context.tenantId, 'members', {});
-    const { value, hit } = await cache.getOrLoad(cacheKey, CACHE_TTLS.members, async () => ({
+    const query = parseOrThrow(MembersPageQuerySchema, request.query);
+    const cacheKey = buildCacheKey(context.tenantId, 'members', {
+      limit: query.limit,
+      cursor: query.cursor ?? '',
+    });
+    const { value, hit } = await cache.getOrLoad(cacheKey, CACHE_TTLS.members, async () => {
       // One tenant-scoped join for the whole page; no per-member getUser.
-      data: (await store.listMembershipsWithUsers(context)).map(({ membership, user }) =>
-        membershipView(membership, user),
-      ),
-    }));
+      const { items, nextCursor } = await store.listMembershipsWithUsers(context, {
+        limit: query.limit,
+        ...(query.cursor ? { cursor: query.cursor } : {}),
+      });
+      return {
+        data: items.map(({ membership, user }) => membershipView(membership, user)),
+        nextCursor,
+      };
+    });
     reply.header('x-cache', hit ? 'HIT' : 'MISS');
     reply.header('cache-control', `private, max-age=${CACHE_TTLS.members / 1000}`);
     return value;

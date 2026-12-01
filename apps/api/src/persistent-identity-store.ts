@@ -21,6 +21,7 @@ import type {
   CreateOrganizationInput,
   IdentityStore,
   InvitationRecord,
+  MembershipPage,
   MembershipRecord,
   MembershipUserView,
   OrganizationRecord,
@@ -438,10 +439,14 @@ export class PersistentIdentityStore implements IdentityStore {
 
   public async listMembershipsWithUsers(
     context: StoreTenantContext,
-  ): Promise<MembershipUserView[]> {
+    options: { limit?: number | undefined; cursor?: string | undefined } = {},
+  ): Promise<MembershipPage> {
     // tenant_users is the tenant-scoped projection of the global users table
     // (the tenant role cannot read oidc columns). One join replaces the
     // per-member getUser round trips.
+    const limit = Math.min(Math.max(options.limit ?? 100, 1), 100);
+    const cursor = decodePageCursor(options.cursor);
+    const after = cursor ? sql`and (m.created_at, m.id) > ${pageCursorBoundary(cursor)}` : sql``;
     return this.withTenant(context, async (transaction) => {
       const rows = await transaction.execute<
         MembershipRow & {
@@ -449,6 +454,7 @@ export class PersistentIdentityStore implements IdentityStore {
           email: string;
           display_name: string;
           user_active: boolean;
+          cursor_created_at: string;
         }
       >(sql`
         select
@@ -460,14 +466,19 @@ export class PersistentIdentityStore implements IdentityStore {
           u.id as user_ref,
           u.email,
           u.display_name,
-          u.active as user_active
+          u.active as user_active,
+          m.created_at::text as cursor_created_at
         from memberships m
         left join tenant_users u on u.membership_id = m.id and u.id = m.user_id
         where m.tenant_id = ${context.tenantId}::uuid
           and m.active = true
+          ${after}
         order by m.created_at, m.id
+        limit ${limit + 1}
       `);
-      return rows.map((row) => {
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      const items = page.map((row): MembershipUserView => {
         const membership = mapMembership(row);
         // A membership whose user row disappeared is still returned (the
         // in-memory adapter behaves the same) but without a user projection.
@@ -482,6 +493,12 @@ export class PersistentIdentityStore implements IdentityStore {
           },
         };
       });
+      const last = page[page.length - 1];
+      const nextCursor =
+        hasMore && last
+          ? encodePageCursor({ createdAt: last.cursor_created_at, id: last.id })
+          : null;
+      return { items, nextCursor };
     });
   }
 
