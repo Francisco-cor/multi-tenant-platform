@@ -389,6 +389,24 @@ describe('outbox relay failure policy', () => {
     expect(result.ids).toEqual(['event-dead']);
     const redrive = fake.queries.find((q) => q.includes('update outbox_events'));
     expect(redrive).toContain("status = 'pending'");
+    // The redrive is bounded by the DLQ replay count and does not grow
+    // `last_error` without limit (B-40).
+    expect(redrive).toContain('replay_count <');
+    expect(redrive).toContain("left('redrive:'");
     expect(fake.queries.some((q) => q.includes('update dlq_jobs'))).toBe(true);
+  });
+
+  it('reports nothing when no dead-letter event has replay budget left (B-40)', async () => {
+    const fake = createFakeDatabase(({ text }) => {
+      if (text.includes('update outbox_events')) return [];
+      return [];
+    });
+
+    const result = await redriveDeadLetterEvents(fake.handle, {
+      now: new Date('2026-01-02T00:00:00.000Z'),
+      maxReplays: 1,
+    });
+    expect(result).toEqual({ redriven: 0, ids: [] });
+    expect(fake.queries.some((q) => q.includes('update dlq_jobs'))).toBe(false);
   });
 });

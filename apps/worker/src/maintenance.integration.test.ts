@@ -3,6 +3,11 @@ import { createAdminDatabase, createDatabase, sql, type DatabaseHandle } from '@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createWorkerProcessor } from './consumer.js';
 import { gcFiles } from './jobs/gcFiles.js';
+import {
+  OUTBOX_REDRIVE_LAST_ERROR_MAX_LENGTH,
+  OUTBOX_REDRIVE_MAX_REPLAYS,
+  redriveDeadLetterEvents,
+} from './relay/outboxRelay.js';
 import type { PaymentProvider } from './providers/paymentProvider.js';
 import {
   GLOBAL_MAINTENANCE_TENANT_ID,
@@ -162,9 +167,19 @@ suite('tenant maintenance on the production role/handle tuple (B-01/B-02)', () =
     `);
     ids.deadEvent = deadEvents[0]!.id;
     ids.deadJobId = deterministicJobId(tenantA, ids.deadAggregate, 'order.created', ids.deadEvent);
+    // Real DLQ payloads carry the outbox event id; the redrive bound joins on
+    // it (B-40).
+    const deadDlqPayload = JSON.stringify({
+      tenantId: tenantA,
+      aggregateId: ids.deadAggregate,
+      aggregateType: 'order',
+      eventType: 'order.created',
+      eventId: ids.deadEvent,
+      payload: {},
+    });
     await admin.db.execute(sql`
       insert into dlq_jobs (job_id, tenant_id, queue, payload, cause, attempts)
-      values (${ids.deadJobId}, ${tenantA}::uuid, 'orders', '{}'::jsonb, 'integration_dead', 9)
+      values (${ids.deadJobId}, ${tenantA}::uuid, 'orders', ${deadDlqPayload}::jsonb, 'integration_dead', 9)
     `);
   });
 
@@ -343,5 +358,83 @@ suite('tenant maintenance on the production role/handle tuple (B-01/B-02)', () =
       select status from dlq_jobs where job_id = ${ids.deadJobId}
     `);
     expect(dlq[0]?.status).toBe('replayed');
+  });
+
+  it('stops re-driving an event whose DLQ replay budget is exhausted (B-40)', async () => {
+    const aggregateId = randomUUID();
+    const event = (
+      await admin.db.execute<{ id: string }>(sql`
+        insert into outbox_events
+          (tenant_id, aggregate_type, aggregate_id, event_type, payload, status, attempts)
+        values (${tenantA}::uuid, 'order', ${aggregateId}::uuid, 'order.created', '{}'::jsonb,
+                'dead_letter', 9)
+        returning id
+      `)
+    )[0]!;
+    const jobId = deterministicJobId(tenantA, aggregateId, 'order.created', event.id);
+    await admin.db.execute(sql`
+      insert into dlq_jobs (job_id, tenant_id, queue, payload, cause, attempts, replay_count)
+      values (${jobId}, ${tenantA}::uuid, 'orders',
+              ${JSON.stringify({
+                tenantId: tenantA,
+                aggregateId,
+                aggregateType: 'order',
+                eventType: 'order.created',
+                eventId: event.id,
+                payload: {},
+              })}::jsonb,
+              'poison', 9, ${OUTBOX_REDRIVE_MAX_REPLAYS})
+    `);
+
+    const result = await redriveDeadLetterEvents(relayDatabase, {
+      tenantId: tenantA,
+      limit: 100,
+    });
+
+    expect(result.ids).not.toContain(event.id);
+    const events = await admin.db.execute<{ status: string }>(sql`
+      select status from outbox_events where id = ${event.id}::uuid
+    `);
+    expect(events[0]?.status).toBe('dead_letter');
+  });
+
+  it('caps the redrive marker it prepends to last_error (B-40)', async () => {
+    const aggregateId = randomUUID();
+    const longError = 'x'.repeat(800);
+    const event = (
+      await admin.db.execute<{ id: string }>(sql`
+        insert into outbox_events
+          (tenant_id, aggregate_type, aggregate_id, event_type, payload, status, attempts, last_error)
+        values (${tenantA}::uuid, 'order', ${aggregateId}::uuid, 'order.created', '{}'::jsonb,
+                'dead_letter', 9, ${longError})
+        returning id
+      `)
+    )[0]!;
+    const jobId = deterministicJobId(tenantA, aggregateId, 'order.created', event.id);
+    await admin.db.execute(sql`
+      insert into dlq_jobs (job_id, tenant_id, queue, payload, cause, attempts)
+      values (${jobId}, ${tenantA}::uuid, 'orders',
+              ${JSON.stringify({
+                tenantId: tenantA,
+                aggregateId,
+                aggregateType: 'order',
+                eventType: 'order.created',
+                eventId: event.id,
+                payload: {},
+              })}::jsonb,
+              'long_error', 9)
+    `);
+
+    const result = await redriveDeadLetterEvents(relayDatabase, {
+      tenantId: tenantA,
+      limit: 100,
+    });
+    expect(result.ids).toContain(event.id);
+
+    const events = await admin.db.execute<{ last_error: string }>(sql`
+      select last_error from outbox_events where id = ${event.id}::uuid
+    `);
+    expect(events[0]?.last_error.startsWith('redrive:')).toBe(true);
+    expect(events[0]?.last_error.length).toBe(OUTBOX_REDRIVE_LAST_ERROR_MAX_LENGTH);
   });
 });
