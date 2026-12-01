@@ -3,7 +3,12 @@ import { sql, writeOutboxEvent } from '@platform/db';
 import { createDatabase, withTenantTransaction, type DatabaseHandle } from '@platform/db';
 import { canTransition, paymentProviderKey } from '@platform/domain';
 import type { StoreTenantContext } from './identity-store.js';
-import { decodePageCursor, encodePageCursor, isAfterCursor } from './pagination.js';
+import {
+  decodePageCursor,
+  encodePageCursor,
+  isAfterCursor,
+  pageCursorBoundary,
+} from './pagination.js';
 
 export interface OrderRecord {
   id: string;
@@ -936,9 +941,7 @@ export class PersistentPaymentStore implements PaymentStore {
   ): Promise<{ items: OrderRecord[]; nextCursor: string | null }> {
     const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100);
     const cursor = decodePageCursor(opts.cursor);
-    const before = cursor
-      ? sql`and (o.created_at, o.id) < (to_timestamp(${cursor.createdAt} / 1000.0), ${cursor.id}::uuid)`
-      : sql``;
+    const before = cursor ? sql`and (o.created_at, o.id) < ${pageCursorBoundary(cursor)}` : sql``;
     return withTenantTransaction(this.db, context, async (tx) => {
       const rows = await tx.execute<{
         id: string;
@@ -949,9 +952,10 @@ export class PersistentPaymentStore implements PaymentStore {
         currency: string;
         created_by: string;
         created_at: string;
+        cursor_created_at: string;
       }>(sql`
         select o.id, o.tenant_id, o.branch_id, o.status, o.amount_cents, o.currency,
-               o.created_by, o.created_at
+               o.created_by, o.created_at, o.created_at::text as cursor_created_at
         from orders o
         where o.tenant_id = ${context.tenantId}::uuid
         ${before}
@@ -970,9 +974,11 @@ export class PersistentPaymentStore implements PaymentStore {
         createdBy: r.created_by,
         createdAt: new Date(r.created_at).getTime(),
       }));
-      const last = items[items.length - 1];
+      const lastRow = page[page.length - 1];
       const nextCursor =
-        hasMore && last ? encodePageCursor({ createdAt: last.createdAt, id: last.id }) : null;
+        hasMore && lastRow
+          ? encodePageCursor({ createdAt: lastRow.cursor_created_at, id: lastRow.id })
+          : null;
       return { items, nextCursor };
     });
   }

@@ -7,7 +7,12 @@ import {
   type DatabaseHandle,
 } from '@platform/db';
 import type { StoreTenantContext } from './identity-store.js';
-import { decodePageCursor, encodePageCursor, isAfterCursor } from './pagination.js';
+import {
+  decodePageCursor,
+  encodePageCursor,
+  isAfterCursor,
+  pageCursorBoundary,
+} from './pagination.js';
 
 export interface ProductRecord {
   [key: string]: unknown;
@@ -450,16 +455,15 @@ export class PersistentInventoryStore implements InventoryStore {
   ): Promise<{ items: ReservationRecord[]; nextCursor: string | null }> {
     const limit = Math.min(Math.max(opts.limit ?? 25, 1), 100);
     const cursor = decodePageCursor(opts.cursor);
-    const before = cursor
-      ? sql`and (created_at, id) < (to_timestamp(${cursor.createdAt} / 1000.0), ${cursor.id}::uuid)`
-      : sql``;
+    const before = cursor ? sql`and (created_at, id) < ${pageCursorBoundary(cursor)}` : sql``;
     return withTenantTransaction(this.db, context, async (tx) => {
-      const rows = await tx.execute<ReservationRecord>(sql`
+      const rows = await tx.execute<ReservationRecord & { cursor_created_at: string }>(sql`
         select id, tenant_id as "tenantId", branch_id as "branchId",
                product_id as "productId", quantity, status,
                extract(epoch from expires_at)*1000 as "expiresAt",
                extract(epoch from created_at)*1000 as "createdAt",
-               created_by as "createdBy", order_id as "orderId"
+               created_by as "createdBy", order_id as "orderId",
+               created_at::text as cursor_created_at
         from inventory_reservations
         where tenant_id = ${context.tenantId}::uuid
         ${before}
@@ -467,10 +471,25 @@ export class PersistentInventoryStore implements InventoryStore {
         limit ${limit + 1}
       `);
       const hasMore = rows.length > limit;
-      const items = (hasMore ? rows.slice(0, limit) : rows) as unknown as ReservationRecord[];
-      const last = items[items.length - 1];
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      const items: ReservationRecord[] = page.map((r) => ({
+        id: r.id,
+        tenantId: r.tenantId,
+        branchId: r.branchId,
+        productId: r.productId,
+        quantity: r.quantity,
+        status: r.status,
+        expiresAt: r.expiresAt,
+        createdAt: r.createdAt,
+        createdBy: r.createdBy,
+        ...(r.orderId !== undefined ? { orderId: r.orderId } : {}),
+        correlationId: r.correlationId,
+      }));
+      const lastRow = page[page.length - 1];
       const nextCursor =
-        hasMore && last ? encodePageCursor({ createdAt: last.createdAt, id: last.id }) : null;
+        hasMore && lastRow
+          ? encodePageCursor({ createdAt: lastRow.cursor_created_at, id: lastRow.id })
+          : null;
       return { items, nextCursor };
     });
   }
