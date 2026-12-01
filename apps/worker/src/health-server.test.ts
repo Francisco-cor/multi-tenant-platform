@@ -81,5 +81,11 @@ describe('worker health server (P3-6)', () => {
       headers: { authorization: 'Bearer scrape-secret' },
     });
     expect(allowed.status).toBe(200);
+
+    // The shared helper also accepts the x-metrics-token header (B-29).
+    const headerAllowed = await fetch(`${base}/metrics`, {
+      headers: { 'x-metrics-token': 'scrape-secret' },
+    });
+    expect(headerAllowed.status).toBe(200);
   });
 });

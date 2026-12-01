@@ -123,9 +123,17 @@ function emitHistogramSamples(
   lines.push(`${name}_count{${labels}} ${histogram.count}`);
 }
 
+/** Tokens shorter than this are ignored, matching the config schema minimum. */
+export const METRICS_TOKEN_MIN_LENGTH = 16;
+
+/**
+ * The one supported env source for the metrics token. `METRICS_AUTH_TOKEN` used
+ * to be a second, unwired name; dropping it keeps a fork from believing a
+ * variable it set actually protects `/metrics` (B-29).
+ */
 export function metricsAuthTokenFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const token = env.METRICS_AUTH_TOKEN?.trim();
-  return token && token.length >= 16 ? token : undefined;
+  const token = env.METRICS_TOKEN?.trim();
+  return token && token.length >= METRICS_TOKEN_MIN_LENGTH ? token : undefined;
 }
 
 function headerFrom(

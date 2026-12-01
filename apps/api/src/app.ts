@@ -67,6 +67,8 @@ import {
   extractCorrelation,
   generateTraceId,
   getCorrelation,
+  isMetricsRequestAuthorized,
+  metricsAuthTokenFromEnv,
   sanitizeRequestId,
   setCorrelationPatch,
 } from '@platform/observability';
@@ -818,7 +820,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   const health: HealthProbe = options.health ?? createHealthProbe();
   const sessionCookieDomain =
     options.sessionCookieDomain ?? process.env.SESSION_COOKIE_DOMAIN ?? undefined;
-  const metricsToken = options.metricsToken ?? process.env.METRICS_TOKEN ?? undefined;
+  // One env name and one comparison helper for both API and worker /metrics (B-29).
+  const metricsToken = options.metricsToken ?? metricsAuthTokenFromEnv();
   const oidcEmailVerified =
     options.oidcEmailVerified ??
     (process.env.OIDC_EMAIL_VERIFIED === 'require'
@@ -1581,11 +1584,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   });
   app.get('/metrics', async (request, reply) => {
     if (metricsToken) {
-      const authorization = request.headers.authorization;
-      const presented = authorization?.startsWith('Bearer ')
-        ? authorization.slice('Bearer '.length).trim()
-        : '';
-      if (!presented || !safeEqual(presented, metricsToken)) {
+      if (!isMetricsRequestAuthorized(request.headers, metricsToken)) {
         metrics.recordMetricsScrapeDenied();
         return reply.status(403).send(errorBody(request.id, 'FORBIDDEN', 'Metrics token required'));
       }

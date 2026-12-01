@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { metrics } from '@platform/observability';
+import { isMetricsRequestAuthorized, metrics } from '@platform/observability';
 import type { QueueFactory, QueueHealth } from './queues.js';
 import { workerMetrics } from './worker-metrics.js';
 
@@ -234,13 +234,15 @@ export async function startWorkerHealthServer(
         return;
       }
       if (request.url === '/metrics') {
-        if (options.metricsToken) {
-          const auth = request.headers.authorization ?? '';
-          if (auth !== `Bearer ${options.metricsToken}`) {
-            response.writeHead(401, { 'content-type': 'application/json' });
-            response.end(JSON.stringify({ error: 'unauthorized' }));
-            return;
-          }
+        // Same constant-time helper (and header set) as the API /metrics route
+        // instead of a second, plain-string comparison (B-28/B-29).
+        if (
+          options.metricsToken &&
+          !isMetricsRequestAuthorized(request.headers, options.metricsToken)
+        ) {
+          response.writeHead(401, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ error: 'unauthorized' }));
+          return;
         }
         const local = workerMetrics.toPrometheus();
         response.writeHead(200, { 'content-type': 'text/plain; version=0.0.4' });
