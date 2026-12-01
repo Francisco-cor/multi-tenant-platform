@@ -78,7 +78,9 @@ export default async function OrdersPage({
           <h1>{t('orders.title')}</h1>
           <p className="lede">{t('orders.lede', { organization: context.organization.name })}</p>
         </div>
-        <span className="muted small">{t('orders.pageCount', { count: orderItems.length })}</span>
+        {hasReadAccess ? (
+          <span className="muted small">{t('orders.pageCount', { count: orderItems.length })}</span>
+        ) : null}
       </div>
 
       {ok === 'order_created' ? (
