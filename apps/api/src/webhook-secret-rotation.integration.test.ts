@@ -40,6 +40,10 @@ suite('versioned webhook secret rotation', () => {
   afterAll(async () => {
     if (store) await store.close();
     if (admin) {
+      // The organization cascades its endpoints and queued deliveries. They
+      // must not outlive the suite: the worker's global delivery sweep (and
+      // the maintenance suites) processes every tenant's due deliveries.
+      await admin`delete from organizations where id=${tenantId}`;
       await admin`delete from users where id=${userId}`;
       await admin.end({ timeout: 5 });
     }
