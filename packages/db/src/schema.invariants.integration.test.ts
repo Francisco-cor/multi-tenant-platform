@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { getTableColumns, getTableName, sql } from 'drizzle-orm';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -8,6 +8,7 @@ import {
   createDatabase,
   purgeExpiredSessions,
   purgeOutboxEvents,
+  schema,
   withAuthTransaction,
   withTenantTransaction,
   writeOutboxEvent,
@@ -368,5 +369,42 @@ suite('schema invariants (tenant integrity, idempotency, retention)', () => {
         "join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relname = 'order_idempotency'",
     );
     expect(rows[0]).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
+  });
+
+  it('mirrors every migrated table and column in the Drizzle schema', async () => {
+    const live = await admin<{ table_name: string; column_name: string }[]>`
+      select t.table_name, c.column_name
+      from information_schema.tables t
+      join information_schema.columns c
+        on c.table_schema = t.table_schema and c.table_name = t.table_name
+      where t.table_schema = 'public' and t.table_type = 'BASE TABLE'
+      order by t.table_name, c.ordinal_position
+    `;
+    const liveTables = new Map<string, string[]>();
+    for (const row of live) {
+      const columns = liveTables.get(row.table_name) ?? [];
+      columns.push(row.column_name);
+      liveTables.set(row.table_name, columns);
+    }
+    // The runner's bookkeeping table is the only public table that is not
+    // application schema.
+    liveTables.delete('schema_migrations');
+
+    const drizzleTables = new Map<string, string[]>();
+    for (const table of Object.values(schema)) {
+      drizzleTables.set(
+        getTableName(table),
+        Object.values(getTableColumns(table)).map((column) => column.name),
+      );
+    }
+
+    // Both directions: a migration without a Drizzle mirror and a Drizzle
+    // table without a migration are equally wrong.
+    expect([...drizzleTables.keys()].sort()).toEqual([...liveTables.keys()].sort());
+    for (const [tableName, columns] of drizzleTables) {
+      expect(columns.slice().sort(), `column mismatch for ${tableName}`).toEqual(
+        (liveTables.get(tableName) ?? []).slice().sort(),
+      );
+    }
   });
 });

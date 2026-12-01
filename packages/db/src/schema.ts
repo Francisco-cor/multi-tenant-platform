@@ -41,6 +41,30 @@ export const organizations = pgTable(
   (table) => [uniqueIndex('organizations_slug_idx').on(table.slug)],
 );
 
+// Sessions are user-scoped, not tenant-scoped: a session can switch tenants
+// without a new login, so it has no tenant_id and no tenant RLS policy.
+export const sessions = pgTable(
+  'sessions',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    selectedTenantId: uuid('selected_tenant_id').references(() => organizations.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    absoluteExpiresAt: timestamp('absolute_expires_at', { withTimezone: true }),
+    rotatedAt: timestamp('rotated_at', { withTimezone: true }),
+    createdIp: text('created_ip'),
+  },
+  (table) => [
+    index('sessions_user_idx').on(table.userId, table.expiresAt),
+    index('sessions_expires_at_idx').on(table.expiresAt),
+  ],
+);
+
 export const memberships = pgTable(
   'memberships',
   {
@@ -62,6 +86,84 @@ export const memberships = pgTable(
     index('memberships_tenant_id_idx').on(table.tenantId, table.id),
     index('memberships_user_idx').on(table.userId),
   ],
+);
+
+export const invitations = pgTable(
+  'invitations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => organizations.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: text('role').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    invitedBy: uuid('invited_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('invitations_token_hash_key').on(table.tokenHash),
+    index('invitations_tenant_email_idx').on(table.tenantId, table.email),
+    index('invitations_tenant_pending_expiry_idx')
+      .on(table.tenantId, table.expiresAt)
+      .where(sql`accepted_at is null`),
+  ],
+);
+
+// audit_log keeps tenant_id nullable at the column level because a CHECK
+// constraint, not a NOT NULL, enforces it (migration 0024).
+export const auditLog = pgTable(
+  'audit_log',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: uuid('tenant_id').references(() => organizations.id, { onDelete: 'restrict' }),
+    actorUserId: uuid('actor_user_id').references(() => users.id, { onDelete: 'set null' }),
+    action: text('action').notNull(),
+    resourceId: uuid('resource_id'),
+    requestId: text('request_id').notNull(),
+    metadata: jsonb('metadata').notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    traceId: text('trace_id'),
+    ip: text('ip'),
+    result: text('result'),
+    actorUserRef: text('actor_user_ref'),
+  },
+  (table) => [
+    index('audit_log_tenant_created_idx').on(table.tenantId, table.createdAt, table.id),
+    index('audit_log_tenant_action_created_idx').on(
+      table.tenantId,
+      table.action,
+      table.createdAt,
+      table.id,
+    ),
+    index('audit_log_retention_created_idx').on(table.createdAt),
+    index('audit_log_actor_created_idx').on(table.actorUserId, table.createdAt.desc(), table.id),
+  ],
+);
+
+// Global (tenant_id is null allowed) audit rows moved out of audit_log in
+// 0024 so tenant contexts cannot read or forge platform actions.
+export const platformAuditLog = pgTable(
+  'platform_audit_log',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: uuid('tenant_id'),
+    actorUserId: uuid('actor_user_id'),
+    actorUserRef: text('actor_user_ref'),
+    action: text('action').notNull(),
+    resourceId: uuid('resource_id'),
+    requestId: text('request_id').notNull(),
+    metadata: jsonb('metadata').notNull().default({}),
+    traceId: text('trace_id'),
+    ip: text('ip'),
+    result: text('result'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('platform_audit_log_created_idx').on(table.createdAt, table.id)],
 );
 
 export const branches = pgTable(
@@ -555,6 +657,7 @@ export const apiKeys = pgTable(
     hash: text('hash').notNull(),
     scopes: jsonb('scopes').notNull(),
     name: text('name').notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
@@ -565,6 +668,9 @@ export const apiKeys = pgTable(
     uniqueIndex('api_key_prefix_unique').on(table.prefix),
     index('api_keys_tenant_prefix_idx').on(table.tenantId, table.prefix),
     index('api_keys_tenant_created_idx').on(table.tenantId, table.createdAt),
+    index('api_keys_last_used_idx')
+      .on(table.tenantId, table.lastUsedAt.desc())
+      .where(sql`revoked_at is null`),
   ],
 );
 
@@ -594,6 +700,10 @@ export const automations = pgTable(
 export const schema = {
   users,
   organizations,
+  sessions,
+  invitations,
+  auditLog,
+  platformAuditLog,
   memberships,
   branches,
   products,
@@ -607,6 +717,7 @@ export const schema = {
   orders,
   orderIdempotency,
   paymentAttempts,
+  providerInboundSecrets,
   inboundPaymentEvents,
   webhookEndpoints,
   webhookDeliveries,

@@ -1,0 +1,102 @@
+# Implementation notes
+
+## B-39 — `processed_jobs` dedupe key scope (deferred)
+
+**Status:** not fixed here. The fix is not contained in `packages/db`; it needs a
+coordinated worker change and a rolling-deploy window.
+
+**Current state.** `processed_jobs.job_id` is the global primary key
+(`0016_processed_job_leases.sql` keeps the `0008_outbox.sql` definition), while
+every read, reclaim and release filters by `(job_id, tenant_id)`. Both writers
+assume the global key:
+
+- `packages/db/src/jobs/processedJobs.ts:37` —
+  `on conflict (job_id) do update ...`
+- `apps/worker/src/dedup.ts:239` —
+  `on conflict (job_id) do nothing`
+
+If a producer ever emits a job id without the tenant in it (both queue
+implementations accept a caller-supplied `jobId`), two tenants collide on the
+primary key. The second tenant's insert hits the conflict target, the
+`on conflict` branch finds no row it may touch, and the read-back is filtered by
+`tenant_id`, so `claimJob` returns `in_progress` forever with no metric. Today
+it is latent because `deterministicJobId` includes the tenant, but the table
+and the code disagree about the key.
+
+**Why it cannot be fixed from `packages/db` alone.** Replacing the primary key
+with `unique (tenant_id, job_id)` without touching the two `on conflict
+(job_id)` statements makes PostgreSQL raise `42P10` (no unique or exclusion
+constraint matching the `ON CONFLICT` specification), so the worker stops
+processing jobs as soon as the migration is applied. The worker change is the
+semantic half of the fix: a cross-tenant id collision must become an explicit
+error or a tenant-scoped claim, not `in_progress`.
+
+**Proposed change (separate PR).**
+
+1. New migration `schema/0037_processed_jobs_tenant_scope.sql`:
+   `alter table processed_jobs drop constraint processed_jobs_pkey;` then add
+   `unique (tenant_id, job_id)` (build the supporting index `concurrently` in
+   `indexes/` first if the table is hot). Keep the old `job_id` index if any
+   lookup still uses it.
+2. `packages/db/src/jobs/processedJobs.ts`: change the conflict target to
+   `on conflict (tenant_id, job_id)`.
+3. `apps/worker/src/dedup.ts`: the same change, and after a conflict where the
+   existing row belongs to another tenant, raise a typed error instead of
+   returning `in_progress` (otherwise the livelock survives the key change).
+4. Rolling deploy: old pods still use `on conflict (job_id)`. Apply the
+   migration only after the new worker image is serving, or add a compatibility
+   index first and drop the old primary key in a later migration.
+5. Tests: extend `apps/worker/src/dedup.test.ts` and the worker integration
+   suite with two tenants sharing one job id; assert the first claims, the
+   second fails loudly, and neither gets `in_progress` indefinitely.
+
+**Verification when implemented:** `pnpm --filter @platform/db test:integration`,
+`pnpm --filter @platform/worker test`, and
+`RUN_WORKER_INTEGRATION=1 .artifacts/toolchain/verify.sh workerint`.
+
+## Applied migrations are not rewritten (B-03 / B-13)
+
+`indexes/0007_tenant_composite_fks.sql` and `schema/0031_order_reservation_link.sql`
+are byte-identical to `main` on purpose. The runner hashes applied migrations
+and refuses to start when one changes (`migration_checksum_mismatch`), so
+editing them would break every existing database on its next migrate and force
+operators to hand-patch `schema_migrations`. A reference platform does not
+rewrite applied history.
+
+Instead, two new files carry the repair and both applied files stay untouched:
+
+- `schema/0030b_reservation_order_fk_relink.sql` is the ordering shim. It
+  sorts between `schema/0030` and `schema/0031`, and when 0031 is still
+  pending it drops whatever constraint already owns
+  `inventory_reservations_order_fk`, so 0031's unguarded add cannot hit
+  `42710`. It never adds a constraint. When 0031 is already recorded it is a
+  no-op, so the existing FK stays in place for 0036's transaction.
+- `schema/0036_inventory_reservation_order_fk_scope.sql` installs the strict
+  composite FK and validates it.
+
+The states this covers:
+
+- **Fresh install:** 0030b is a no-op; 0031 creates the weak single-column FK;
+  0036 (schema phase) drops it and, because `orders(tenant_id, id)` is not
+  unique yet, leaves the add to `indexes/0007`, which creates the unique
+  target and installs the composite FK because the name is now free.
+- **Upgrade with 0007 applied and 0031 still pending** (migrated between
+  2026-11-13 and 2026-11-28): 0030b drops the composite FK created by 0007,
+  0031 adds the weak FK without a collision, and 0036 replaces it with the
+  composite FK and validates it.
+- **Upgrade with both applied:** 0030b is a no-op; 0031 is skipped because it
+  is recorded; 0036 drops the weak FK and installs and validates the
+  composite FK.
+
+0036 is transactional, so a validation failure aborts the deploy and rolls its
+own changes back instead of leaving a NOT VALID constraint behind. On the
+both-applied path the old constraint is still present after such an abort
+because 0030b left it alone. Violating rows are reported, never deleted.
+
+0007 still drops and re-adds the three tenant FKs when it runs, but that path
+now only executes on a fresh install over empty tables; rewriting an applied
+migration to avoid a no-op rebuild is not worth breaking checksums for. B-13's
+actual risk (a silently NOT VALID constraint on a live database) is caught by
+0036, which validates every constraint 0007 owns that is still NOT VALID and
+aborts on failure, and by the catalog invariant test, which fails if any FK is
+left NOT VALID.

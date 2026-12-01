@@ -228,6 +228,28 @@ export function maskSql(raw) {
   return out;
 }
 
+const DESTRUCTIVE_PATTERNS = [
+  ['DROP TABLE', /\bdrop\s+table\b/i],
+  ['DROP COLUMN', /\bdrop\s+column\b/i],
+  ['DROP SCHEMA', /\bdrop\s+schema\b/i],
+  ['ALTER COLUMN ... TYPE', /\balter\s+column\b[\s\S]*?\btype\b/i],
+  ['TRUNCATE', /\btruncate\b/i],
+];
+
+/**
+ * The file-level phase marker instead of a filename substring. A destructive
+ * statement is only accepted when the file declares itself as the contract
+ * step, so the decision is reviewable in the migration itself.
+ */
+export function migrationPhase(raw) {
+  const match = /^\s*--\s*(expand|backfill|contract)\b/im.exec(raw);
+  return match ? match[1].toLowerCase() : null;
+}
+
+export function classifyDestructiveStatement(sql) {
+  return DESTRUCTIVE_PATTERNS.filter(([, pattern]) => pattern.test(sql)).map(([label]) => label);
+}
+
 export function parseMigration(raw) {
   const { statements, tail, errors } = splitSql(raw);
   const tailCode = stripComments(tail).trim();
@@ -235,7 +257,7 @@ export function parseMigration(raw) {
   return { statements, errors };
 }
 
-export function analyzeMigration({ kind, name, raw }) {
+export function analyzeMigration({ kind, raw }) {
   const errors = [];
   const warnings = [];
   const { statements, errors: parseErrors } = parseMigration(raw);
@@ -252,11 +274,22 @@ export function analyzeMigration({ kind, name, raw }) {
   const createTable = maskedStatements.filter((s) => /create\s+table/i.test(s.sql));
   const addColumn = maskedStatements.filter((s) => /\badd\s+column\b/i.test(s.sql));
   const updates = maskedStatements.filter((s) => /\bupdate\s+[a-z0-9_."]+\s+set\b/i.test(s.sql));
-  const destructive = maskedStatements.filter((s) =>
-    /(?:drop\s+(?:column|table|schema)\b|alter\s+table[\s\S]*?\bdrop\s+(?:column|table)\b)/i.test(
-      s.sql,
-    ),
-  );
+  const destructive = new Set();
+  for (const statement of maskedStatements) {
+    for (const label of classifyDestructiveStatement(statement.sql)) destructive.add(label);
+    if (/\bdelete\s+from\b/i.test(statement.sql) && !/\bwhere\b/i.test(statement.sql)) {
+      destructive.add('DELETE FROM without WHERE');
+    }
+    // A guarded drop constraint is the normal expand-contract replace (drop
+    // if exists, then add). Only an unguarded one can abort a rerun mid-file;
+    // it is not a data-loss change, so it is a warning rather than an error.
+    if (
+      /\bdrop\s+constraint\b/i.test(statement.sql) &&
+      !/drop\s+constraint\s+if\s+exists\b/i.test(statement.sql)
+    ) {
+      destructive.add('DROP CONSTRAINT without IF EXISTS');
+    }
+  }
 
   // Rule 1: indexes must use CONCURRENTLY and not run inside a transaction.
   if (kind === 'indexes') {
@@ -289,14 +322,33 @@ export function analyzeMigration({ kind, name, raw }) {
     }
   }
 
-  // Rule 2: destructive ops should be in contract-only files.
-  if (destructive.length > 0) {
-    if (!/contract/i.test(name)) {
-      warnings.push(
-        "contains destructive DROP — should be deferred to contract phase (rename file to include 'contract' or ensure expand-contract)",
-      );
+  // Rule 2: destructive ops need an explicit `-- contract` phase marker.
+  // The previous rule matched `ALTER TABLE ... DROP CONSTRAINT IF EXISTS`,
+  // which every expand migration uses, so the warning fired on ten harmless
+  // files and taught operators to ignore it. It also missed real data loss.
+  if (destructive.size > 0) {
+    const phase = migrationPhase(raw);
+    for (const label of destructive) {
+      if (label === 'DELETE FROM without WHERE') {
+        errors.push(`${label} — a full-table delete needs an explicit WHERE predicate`);
+      } else if (label === 'DROP CONSTRAINT without IF EXISTS') {
+        warnings.push(
+          'DROP CONSTRAINT without IF EXISTS — add IF EXISTS so a rerun cannot abort mid-file',
+        );
+      } else if (phase === 'contract') {
+        // Reviewed contract step: explicitly allowed.
+      } else {
+        errors.push(
+          `destructive ${label} outside a -- contract migration — split it into expand/backfill/contract and mark the file`,
+        );
+      }
     }
-    if (!/\bif\s+exists\b/i.test(maskSql(raw))) {
+    if (
+      (destructive.has('DROP TABLE') ||
+        destructive.has('DROP COLUMN') ||
+        destructive.has('DROP SCHEMA')) &&
+      !/\bif\s+exists\b/i.test(maskSql(raw))
+    ) {
       warnings.push('DROP without IF EXISTS — add for safety');
     }
   }
