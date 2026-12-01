@@ -1378,7 +1378,7 @@ paths:
       tags: [API Keys]
       operationId: listApiKeys
       summary: Lista API keys
-      description: Solo autenticación humana.
+      description: Solo autenticación humana con `api_keys:read` (owner/admin).
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -1443,6 +1443,7 @@ paths:
       tags: [API Keys]
       operationId: revokeApiKey
       summary: Revoca una API key
+      description: Requiere `api_keys:manage` y sesión humana (owner/admin).
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -1470,7 +1471,7 @@ paths:
       tags: [API Keys]
       operationId: rotateApiKey
       summary: Rota una API key
-      description: Revoca la anterior y devuelve el nuevo valor raw una vez.
+      description: Requiere `api_keys:manage` y sesión humana (owner/admin); revoca la anterior y devuelve el nuevo valor raw una vez.
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -1791,11 +1792,10 @@ paths:
       tags: [DLQ]
       operationId: listDlq
       summary: Lista la dead-letter queue
-      description: Requiere owner/admin y permiso `audit:read`.
+      description: Requiere `dlq:read` (owner/admin).
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - name: limit
           in: query
@@ -1827,7 +1827,6 @@ paths:
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - name: limit
           in: query
@@ -1858,7 +1857,6 @@ paths:
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -1886,7 +1884,6 @@ paths:
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -1914,7 +1911,6 @@ paths:
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -2047,11 +2043,10 @@ paths:
       tags: [Feature Flags]
       operationId: updateFlag
       summary: Actualiza un flag
-      description: Requiere owner/admin y permiso `audit:read`; escribe auditoría `flag.updated`.
+      description: Requiere `flags:manage` (owner/admin); escribe auditoría `flag.updated`.
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/FlagName'
       requestBody:
