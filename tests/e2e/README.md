@@ -17,14 +17,18 @@ pnpm exec playwright test
 
 ## Production header checks
 
-`playwright.prod.config.ts` builds web with `NODE_ENV=production`, runs
-`next start` on port 3300 (override with `PROD_WEB_URL`) and checks CSP
+`playwright.prod.config.ts` builds web with `NODE_ENV=production` and
+`SECURITY_PROFILE=production`, runs `next start` on port 3300 and checks CSP
 (`strict-dynamic`, no `unsafe-eval`), HSTS, frame denial and `private, no-store`
 HTML. Dev-login is disabled in production, so it only exercises anonymous
 routes.
 
+`PROD_WEB_URL` is the only web-URL variable: it feeds `use.baseURL` and the
+webServer command, and the spec derives every tenant URL from `baseURL`, so
+changing the port in one place cannot leave the requests pointing elsewhere.
+
 ```bash
-pnpm exec playwright test --config playwright.prod.config.ts
+PROD_WEB_URL=http://localhost:3400 pnpm exec playwright test --config playwright.prod.config.ts
 ```
 
 ## DB-backed run (optional)

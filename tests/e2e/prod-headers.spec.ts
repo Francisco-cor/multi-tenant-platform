@@ -1,17 +1,28 @@
 import { test, expect } from '@playwright/test';
 
-const WEB_URL = process.env.WEB_URL || 'http://localhost:3300';
 const BASE_DOMAIN = process.env.TENANT_BASE_DOMAIN || 'app.localhost';
-const PORT = new URL(WEB_URL).port || '3300';
-const ACME_WEB = `http://acme.${BASE_DOMAIN}:${PORT}`;
 
 /**
- * Runs against `next start` with NODE_ENV=production. Dev-login is disabled in
- * production, so this spec only asserts the edges every anonymous request sees.
+ * The web origin is Playwright's `baseURL` (from `PROD_WEB_URL` in
+ * playwright.prod.config.ts), the same value the webServer listens on. Never
+ * read a second URL variable here: doing so once made a custom port fail with
+ * connection refused or, worse, pass against a stale server.
+ */
+function urlForHostname(baseURL: string | undefined, hostname: string): string {
+  if (!baseURL) throw new Error('playwright.prod.config.ts must set use.baseURL');
+  const url = new URL(baseURL);
+  url.hostname = hostname;
+  return url.origin;
+}
+
+/**
+ * Runs against `next start` with a production-like posture. Dev-login is
+ * disabled in production, so this spec only asserts the edges every anonymous
+ * request sees.
  */
 test.describe('production response headers', () => {
-  test('tenant HTML is private, CSP-locked, framed-deny and HSTS', async ({ request }) => {
-    const response = await request.get(`${ACME_WEB}/login`);
+  test('tenant HTML is private, CSP-locked, framed-deny and HSTS', async ({ request, baseURL }) => {
+    const response = await request.get(`${urlForHostname(baseURL, `acme.${BASE_DOMAIN}`)}/login`);
     expect(response.status()).toBe(200);
     const headers = response.headers();
 
@@ -36,8 +47,8 @@ test.describe('production response headers', () => {
     expect(cacheControl).toContain('no-store');
   });
 
-  test('unknown tenant host is still a 404 in production', async ({ request }) => {
-    const response = await request.get(`http://${BASE_DOMAIN}:${PORT}/`);
+  test('unknown tenant host is still a 404 in production', async ({ request, baseURL }) => {
+    const response = await request.get(`${urlForHostname(baseURL, BASE_DOMAIN)}/`);
     expect(response.status()).toBe(404);
     const headers = response.headers();
     expect(headers['cache-control']).toContain('no-store');
