@@ -146,7 +146,6 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
       : resolved.tenant.host;
   requestHeaders.set(TENANT_HOST_HEADER, tenantHost);
   requestHeaders.set(TENANT_BASE_HEADER, resolved.tenant.baseDomain);
-  requestHeaders.set('x-nonce', nonce);
   requestHeaders.set('content-security-policy', csp);
   // Server components use the current path for language switches and other
   // same-origin return links; never trust the client-provided header. Keep the
