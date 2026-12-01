@@ -1409,7 +1409,9 @@ paths:
       tags: [API Keys]
       operationId: createApiKey
       summary: Crea una API key
-      description: Solo owner/admin con sesión humana; el valor raw se devuelve una vez.
+      description: |
+        Solo owner/admin con sesión humana (`api_keys:manage`); el valor raw se
+        devuelve una vez. Los scopes deben pertenecer a `ApiKeyScope`.
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -2860,6 +2862,20 @@ components:
       properties:
         status: { type: string, enum: [processed, already_processed] }
         eventId: { type: string }
+    ApiKeyScope:
+      type: string
+      description: Scope válido para una API key (allowlist compartida con el store y el schema HTTP).
+      enum:
+        - webhooks:read
+        - webhooks:manage
+        - orders:read
+        - orders:create
+        - inventory:read
+        - files:read
+        - files:upload
+        - audit:read
+        - automations:read
+        - automations:manage
     ApiKey:
       type: object
       required: [id, prefix, name, scopes]
@@ -2869,7 +2885,7 @@ components:
         name: { type: string }
         scopes:
           type: array
-          items: { type: string }
+          items: { $ref: '#/components/schemas/ApiKeyScope' }
         expiresAt: { type: [integer, 'null'] }
         lastUsedAt: { type: [integer, 'null'] }
         createdAt: { type: integer }
@@ -2886,7 +2902,7 @@ components:
             name: { type: string }
             scopes:
               type: array
-              items: { type: string }
+              items: { $ref: '#/components/schemas/ApiKeyScope' }
         raw: { type: string }
     ApiKeyListResponse:
       type: object
@@ -2907,7 +2923,7 @@ components:
           type: array
           minItems: 1
           maxItems: 10
-          items: { type: string, minLength: 1, maxLength: 40 }
+          items: { $ref: '#/components/schemas/ApiKeyScope' }
         expiresInMs:
           type: integer
           minimum: 60000

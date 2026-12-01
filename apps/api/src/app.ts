@@ -13,7 +13,7 @@ import {
 } from '@platform/auth';
 import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { API_VERSION, metaResponse } from '@platform/contracts';
+import { API_VERSION, ApiKeyScopeSchema, metaResponse } from '@platform/contracts';
 import {
   ISO_4217_CURRENCIES,
   PERMISSIONS,
@@ -315,7 +315,7 @@ const WebhookEndpointUpdateSchema = z
 const ApiKeyCreateSchema = z
   .object({
     name: z.string().min(1).max(100),
-    scopes: z.array(z.string().min(1).max(40)).min(1).max(10),
+    scopes: z.array(ApiKeyScopeSchema).min(1).max(10),
     expiresInMs: z
       .number()
       .int()
@@ -665,6 +665,11 @@ const DOMAIN_ERRORS: Record<string, { status: number; code: string; message: str
 
 function mapDomainError(message: string): { status: number; code: string; message: string } | null {
   if (DOMAIN_ERRORS[message]) return DOMAIN_ERRORS[message];
+  // The store validates against the shared scope allowlist. The HTTP schema
+  // should catch this first, but a client error must never surface as a 500.
+  if (message === 'scopes_required' || message.startsWith('scope_invalid:')) {
+    return { status: 400, code: 'VALIDATION_ERROR', message: 'Invalid API key scope' };
+  }
   if (message.endsWith('_not_found')) {
     return { status: 404, code: 'NOT_FOUND', message: 'Resource not found' };
   }
