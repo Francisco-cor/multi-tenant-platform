@@ -142,11 +142,17 @@ export async function expireReservations(
     const ids = expired.map((r) => r.id);
 
     if (ids.length > 0) {
-      // Mark as expired
+      // Mark as expired. Bind an IN list: Drizzle serialises a JS array
+      // interpolation as a row tuple, so `= any(${ids}::uuid[])` compiles to
+      // `any(($1,$2)::uuid[])` and always raises 42846.
+      const idList = sql.join(
+        ids.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      );
       await tx.execute(sql`
         update inventory_reservations
         set status = 'expired', updated_at = now()
-        where id = any(${ids}::uuid[])
+        where id in (${idList})
           and status = 'active'
       `);
     }

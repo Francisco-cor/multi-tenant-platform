@@ -57,11 +57,17 @@ export async function gcFiles(
 
   const expiredCount = deletedIds.length;
   if (deletedIds.length > 0) {
+    // Bind an IN list: a JS array interpolation becomes a row tuple, so
+    // `= any(${ids}::uuid[])` always raises 42846.
+    const idList = sql.join(
+      deletedIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    );
     await workerGlobalTransaction(db, (tx) =>
       tx.execute(sql`
         update files
         set status = 'expired', updated_at = now()
-        where id = any(${deletedIds}::uuid[]) and status = 'pending'
+        where id in (${idList}) and status = 'pending'
       `),
     );
   }

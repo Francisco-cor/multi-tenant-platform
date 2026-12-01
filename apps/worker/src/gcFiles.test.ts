@@ -38,7 +38,10 @@ describe('file GC ordering and failure reporting (P2-9)', () => {
     });
     expect(events).toEqual(['delete:a.png', 'delete:b.png', 'row-expired']);
     const update = fake.queries.find((sql) => sql.includes('update files'));
-    expect(update).toContain('any(');
+    // A JS array interpolation would compile to a row tuple (`any(($1,$2))`)
+    // and raise 42846, so the worker binds an IN list instead.
+    expect(update).toContain('in (');
+    expect(update).not.toContain('any(');
   });
 
   it('keeps failed rows pending and reports the failure count and metric', async () => {
