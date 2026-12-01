@@ -29,7 +29,7 @@ function fail(path: string, error: unknown, params: Record<string, string> = {})
               ? 'conflict'
               : status === 410
                 ? 'gone'
-                : status === 503
+                : status === 503 || status === 504
                   ? 'unavailable'
                   : 'failed';
     const query = new URLSearchParams({ error: code, ...params });
