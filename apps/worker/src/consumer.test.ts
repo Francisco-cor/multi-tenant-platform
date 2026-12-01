@@ -111,6 +111,7 @@ describe('global maintenance deadline (P1-5)', () => {
     const orderId = '33333333-3333-3333-3333-333333333333';
 
     const fake = createFakeDatabase(({ text }) => {
+      if (text.includes('platform_due_tenants')) return [{ tenant_id: tenantId }];
       if (text.includes('from payment_attempts') && text.includes("'pending','unknown'")) {
         return [
           {

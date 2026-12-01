@@ -1,6 +1,6 @@
 import { sql } from '@platform/db';
 import type { DatabaseExecutor, DatabaseHandle } from '@platform/db';
-import { workerGlobalTransaction } from '../tenant-db.js';
+import { dueTenantIds, workerTenantTransaction } from '../tenant-db.js';
 import { workerMetrics } from '../worker-metrics.js';
 
 export interface ExpireReservationsResult {
@@ -99,102 +99,130 @@ export async function consumeOrderReservations(
 }
 
 /**
- * Poll active reservations that have expired and reconcile stock.
- * Uses FOR UPDATE SKIP LOCKED to allow multiple workers to run concurrently
- * without double-processing. Each batch is idempotent.
+ * Expire the due reservations of **one** tenant.
+ *
+ * Runs inside a tenant transaction opened by the caller (`workerTenantTransaction`),
+ * so `app.tenant_id` and RLS apply. `FOR UPDATE SKIP LOCKED` keeps concurrent
+ * sweeps from double-processing the same rows; the expiry movement is keyed by
+ * `expire:<reservation>` so a retried tick cannot double-credit stock.
  *
  * Reservations belonging to an order that is already `paid` are never expired:
  * returning their stock would oversell units the customer already bought
  * (P1-8). They are consumed on the payment path instead.
  */
-export async function expireReservations(
-  db: DatabaseHandle,
+export async function expireTenantReservations(
+  tx: DatabaseExecutor,
+  tenantId: string,
   options: { batchSize?: number; now?: Date } = {},
-): Promise<ExpireReservationsResult> {
+): Promise<{ expiredCount: number; skippedPaidCount: number }> {
   const batchSize = options.batchSize ?? 100;
   const now = options.now ?? new Date();
+
+  const expired = await tx.execute<{
+    id: string;
+    tenant_id: string;
+    branch_id: string;
+    product_id: string;
+    quantity: number;
+  }>(sql`
+    select r.id, r.tenant_id, r.branch_id, r.product_id, r.quantity
+    from inventory_reservations r
+    left join orders o
+      on o.id = r.order_id and o.tenant_id = r.tenant_id
+    where r.tenant_id = ${tenantId}::uuid
+      and r.status = 'active'
+      and r.expires_at <= ${now.toISOString()}::timestamptz
+      and (o.status is null or o.status <> 'paid')
+    order by r.expires_at
+    limit ${batchSize}
+    for update of r skip locked
+  `);
+
+  const ids = expired.map((r) => r.id);
+
+  if (ids.length > 0) {
+    // Mark as expired. Bind an IN list: Drizzle serialises a JS array
+    // interpolation as a row tuple, so `= any(${ids}::uuid[])` compiles to
+    // `any(($1,$2)::uuid[])` and always raises 42846.
+    const idList = sql.join(
+      ids.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    );
+    await tx.execute(sql`
+      update inventory_reservations
+      set status = 'expired', updated_at = now()
+      where tenant_id = ${tenantId}::uuid
+        and id in (${idList})
+        and status = 'active'
+    `);
+  }
+
+  // Replenish stock per reservation and record movement (idempotent: one
+  // movement per reservation id, so a retried tick cannot double-credit).
+  for (const r of expired) {
+    await tx.execute(sql`
+      update stock_per_branch
+      set available = available + ${r.quantity}, updated_at = now()
+      where tenant_id = ${r.tenant_id}::uuid
+        and branch_id = ${r.branch_id}::uuid
+        and product_id = ${r.product_id}::uuid
+    `);
+
+    const correlationId = `expire:${r.id}`;
+    await tx.execute(sql`
+      insert into inventory_movements (tenant_id, branch_id, product_id, delta, reason, correlation_id)
+      select ${r.tenant_id}::uuid, ${r.branch_id}::uuid, ${r.product_id}::uuid, ${r.quantity}, 'expired', ${correlationId}
+      where not exists (
+        select 1 from inventory_movements where correlation_id = ${correlationId}
+      )
+    `);
+  }
+
+  const skipped = await tx.execute<{ count: string }>(sql`
+    select count(*)::text as count
+    from inventory_reservations r
+    join orders o on o.id = r.order_id and o.tenant_id = r.tenant_id
+    where r.tenant_id = ${tenantId}::uuid
+      and r.status = 'active'
+      and r.expires_at <= ${now.toISOString()}::timestamptz
+      and o.status = 'paid'
+  `);
+
+  return { expiredCount: expired.length, skippedPaidCount: Number(skipped[0]?.count ?? 0) };
+}
+
+/**
+ * Sweep every tenant with expired reservations.
+ *
+ * `platform_worker` has no rights on `inventory_reservations` (0025), so the
+ * sweep first asks the SECURITY DEFINER helper for the tenant ids and then
+ * runs each tenant's unit through `workerTenantTransaction` on the
+ * `platform_app` handle. Counters are summed across tenants.
+ */
+export async function expireReservations(
+  db: DatabaseHandle,
+  globalDb: DatabaseHandle,
+  options: { batchSize?: number; now?: Date } = {},
+): Promise<ExpireReservationsResult> {
   const start = Date.now();
+  const now = options.now ?? new Date();
+  const tenantOptions =
+    options.batchSize === undefined ? { now } : { batchSize: options.batchSize, now };
 
-  // We need a transaction to lock rows safely.
-  // Use the underlying drizzle db to begin transaction via execute.
-  // Drizzle transaction is better: use db.db.transaction
-  const result = await workerGlobalTransaction(db, async (tx) => {
-    // Select expired active reservations, excluding orders that are already paid.
-    const expired = await tx.execute<{
-      id: string;
-      tenant_id: string;
-      branch_id: string;
-      product_id: string;
-      quantity: number;
-    }>(sql`
-      select r.id, r.tenant_id, r.branch_id, r.product_id, r.quantity
-      from inventory_reservations r
-      left join orders o
-        on o.id = r.order_id and o.tenant_id = r.tenant_id
-      where r.status = 'active'
-        and r.expires_at <= ${now.toISOString()}::timestamptz
-        and (o.status is null or o.status <> 'paid')
-      order by r.expires_at
-      limit ${batchSize}
-      for update of r skip locked
-    `);
+  let expiredCount = 0;
+  let skippedPaidCount = 0;
+  for (const tenantId of await dueTenantIds(globalDb, 'expire_reservations')) {
+    const result = await workerTenantTransaction(
+      db,
+      tenantId,
+      'maintenance:expire_reservations',
+      (tx) => expireTenantReservations(tx, tenantId, tenantOptions),
+    );
+    expiredCount += result.expiredCount;
+    skippedPaidCount += result.skippedPaidCount;
+  }
 
-    const ids = expired.map((r) => r.id);
-
-    if (ids.length > 0) {
-      // Mark as expired. Bind an IN list: Drizzle serialises a JS array
-      // interpolation as a row tuple, so `= any(${ids}::uuid[])` compiles to
-      // `any(($1,$2)::uuid[])` and always raises 42846.
-      const idList = sql.join(
-        ids.map((id) => sql`${id}::uuid`),
-        sql`, `,
-      );
-      await tx.execute(sql`
-        update inventory_reservations
-        set status = 'expired', updated_at = now()
-        where id in (${idList})
-          and status = 'active'
-      `);
-    }
-
-    // Replenish stock per reservation and record movement (idempotent: one
-    // movement per reservation id, so a retried tick cannot double-credit).
-    for (const r of expired) {
-      await tx.execute(sql`
-        update stock_per_branch
-        set available = available + ${r.quantity}, updated_at = now()
-        where tenant_id = ${r.tenant_id}::uuid
-          and branch_id = ${r.branch_id}::uuid
-          and product_id = ${r.product_id}::uuid
-      `);
-
-      const correlationId = `expire:${r.id}`;
-      await tx.execute(sql`
-        insert into inventory_movements (tenant_id, branch_id, product_id, delta, reason, correlation_id)
-        select ${r.tenant_id}::uuid, ${r.branch_id}::uuid, ${r.product_id}::uuid, ${r.quantity}, 'expired', ${correlationId}
-        where not exists (
-          select 1 from inventory_movements where correlation_id = ${correlationId}
-        )
-      `);
-    }
-
-    const skipped = await tx.execute<{ count: string }>(sql`
-      select count(*)::text as count
-      from inventory_reservations r
-      join orders o on o.id = r.order_id and o.tenant_id = r.tenant_id
-      where r.status = 'active'
-        and r.expires_at <= ${now.toISOString()}::timestamptz
-        and o.status = 'paid'
-    `);
-
-    return { expiredCount: expired.length, skippedPaidCount: Number(skipped[0]?.count ?? 0) };
-  });
-
-  return {
-    expiredCount: result.expiredCount,
-    skippedPaidCount: result.skippedPaidCount,
-    durationMs: Date.now() - start,
-  };
+  return { expiredCount, skippedPaidCount, durationMs: Date.now() - start };
 }
 
 /**
@@ -202,6 +230,7 @@ export async function expireReservations(
  */
 export async function expireReservationsUntilEmpty(
   db: DatabaseHandle,
+  globalDb: DatabaseHandle,
   options: { batchSize?: number; maxBatches?: number } = {},
 ): Promise<ExpireReservationsResult> {
   const maxBatches = options.maxBatches ?? 10;
@@ -209,7 +238,7 @@ export async function expireReservationsUntilEmpty(
   const start = Date.now();
   for (let i = 0; i < maxBatches; i++) {
     const opts = options.batchSize === undefined ? {} : { batchSize: options.batchSize };
-    const r = await expireReservations(db, opts);
+    const r = await expireReservations(db, globalDb, opts);
     total += r.expiredCount;
     if (r.expiredCount === 0) break;
   }
