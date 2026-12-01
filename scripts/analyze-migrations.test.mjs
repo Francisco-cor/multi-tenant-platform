@@ -135,3 +135,63 @@ describe('analyzeMigration', () => {
     assert.ok(full.errors.some((e) => e.includes('UPDATE without WHERE')));
   });
 });
+
+describe('destructive-change classification', () => {
+  const analyze = (raw, name = '0007_test.sql') => analyzeMigration({ kind: 'schema', name, raw });
+
+  it('fails on DROP TABLE outside a contract migration', () => {
+    const result = analyze('drop table if exists legacy;');
+    assert.ok(result.errors.some((e) => e.includes('DROP TABLE')));
+  });
+
+  it('accepts an explicitly marked -- contract migration', () => {
+    const result = analyze(
+      '-- contract\n-- retires the legacy table\ndrop table if exists legacy;',
+    );
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.warnings, []);
+  });
+
+  it('still rejects a destructive statement when the filename says contract but the marker does not', () => {
+    const result = analyze('drop table if exists legacy;', '0007_contract_cleanup.sql');
+    assert.ok(result.errors.some((e) => e.includes('DROP TABLE')));
+  });
+
+  it('fails on DROP COLUMN', () => {
+    const result = analyze('alter table t drop column if exists legacy;');
+    assert.ok(result.errors.some((e) => e.includes('DROP COLUMN')));
+  });
+
+  it('fails on ALTER COLUMN ... TYPE', () => {
+    const result = analyze('alter table t alter column value type integer;');
+    assert.ok(result.errors.some((e) => e.includes('ALTER COLUMN')));
+  });
+
+  it('fails on DELETE FROM without WHERE', () => {
+    const result = analyze('delete from legacy;');
+    assert.ok(result.errors.some((e) => e.includes('DELETE FROM without WHERE')));
+  });
+
+  it('warns on an unguarded DROP CONSTRAINT', () => {
+    const result = analyze('alter table t drop constraint t_fk;');
+    assert.ok(result.warnings.some((e) => e.includes('DROP CONSTRAINT')));
+  });
+
+  it('does not flag a guarded DROP CONSTRAINT (the expand-contract replace)', () => {
+    const result = analyze('alter table t drop constraint if exists t_fk;');
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.warnings, []);
+  });
+
+  it('does not mistake DROP POLICY or REVOKE for data loss', () => {
+    const result = analyze('drop policy if exists p on t;\nrevoke all on t from app;');
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.warnings, []);
+  });
+
+  it('does not flag ADD CONSTRAINT CHECK', () => {
+    const result = analyze('alter table t add constraint t_check check (value > 0) not valid;');
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.warnings, []);
+  });
+});

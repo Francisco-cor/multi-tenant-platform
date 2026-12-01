@@ -113,6 +113,35 @@ export function splitNonTransactionalSql(source: string): string[] {
   return statements;
 }
 
+/**
+ * Classify data-loss/integrity statements for the apply-time warning. CI is
+ * authoritative (`pnpm migrate:check`); this keeps the same classes visible to
+ * an operator who runs the migration directly. `DROP CONSTRAINT IF EXISTS` is
+ * deliberately not destructive: it is the normal expand-contract replace.
+ */
+export function destructiveStatements(migrationSql: string): string[] {
+  const classes = new Set<string>();
+  for (const statement of splitNonTransactionalSql(migrationSql)) {
+    const code = statement.replace(/--[^\n]*/g, ' ');
+    for (const [label, pattern] of [
+      ['DROP TABLE', /\bdrop\s+table\b/i],
+      ['DROP COLUMN', /\bdrop\s+column\b/i],
+      ['DROP SCHEMA', /\bdrop\s+schema\b/i],
+      ['ALTER COLUMN ... TYPE', /\balter\s+column\b[\s\S]*?\btype\b/i],
+      ['TRUNCATE', /\btruncate\b/i],
+    ] as const) {
+      if (pattern.test(code)) classes.add(label);
+    }
+    if (/\bdelete\s+from\b/i.test(code) && !/\bwhere\b/i.test(code)) {
+      classes.add('DELETE FROM without WHERE');
+    }
+    if (/\bdrop\s+constraint\b/i.test(code) && !/drop\s+constraint\s+if\s+exists\b/i.test(code)) {
+      classes.add('DROP CONSTRAINT without IF EXISTS');
+    }
+  }
+  return [...classes];
+}
+
 async function readMigrationFiles(): Promise<MigrationFile[]> {
   const files: MigrationFile[] = [];
   const rootEntries = await readdir(migrationsDirectory, { withFileTypes: true });
@@ -367,15 +396,17 @@ export async function runMigrations(
           msg: 'indexes migration should use CREATE INDEX CONCURRENTLY',
         });
       }
-      // Destructive check warning
-      if (
-        /(DROP\s+COLUMN|DROP\s+TABLE|ALTER\s+TABLE.*DROP)/i.test(migrationSql) &&
-        !migration.id.includes('contract')
-      ) {
+      // Destructive check warning. The old regex matched every
+      // `ALTER TABLE ... DROP CONSTRAINT IF EXISTS`, so it warned on ordinary
+      // expand migrations; classify the actual data-loss classes instead.
+      const destructive = /^\s*--\s*contract\b/im.test(migrationSql)
+        ? []
+        : destructiveStatements(migrationSql);
+      if (destructive.length > 0) {
         logJson({
           event: 'warn',
           id: migration.id,
-          msg: 'potential destructive change — ensure expand-contract deferred contract',
+          msg: `potential destructive change (${destructive.join(', ')}) — ensure expand-contract deferred contract`,
         });
       }
       const migrationStart = Date.now();
