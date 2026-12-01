@@ -34,6 +34,7 @@ describe('UI message catalog', () => {
       'loading.page',
       'inventory.reserveNote',
       'files.error.file_too_large',
+      'files.error.malformed',
       'members.error.invalid_email',
       'error.forbiddenTitle',
     ] as const;

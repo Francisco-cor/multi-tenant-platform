@@ -14,6 +14,7 @@ import { hasPermission } from '@/lib/permissions';
 const ERROR_KEYS: Record<string, MessageKey> = {
   csrf: 'files.error.csrf',
   file_required: 'files.error.file_required',
+  malformed: 'files.error.malformed',
   file_too_large: 'files.error.file_too_large',
   invalid_file: 'files.error.invalid_file',
   forbidden: 'files.error.forbidden',

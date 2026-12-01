@@ -94,6 +94,9 @@ export const oidcStateCookieName = 'platform_web_oidc_state';
 
 export const maxUploadBytes = 10 * 1024 * 1024;
 
+/** Body ceiling: the file ceiling plus room for multipart boundaries and headers. */
+export const maxUploadBodyBytes = maxUploadBytes + 64 * 1024;
+
 /** Product name shown in the shell, login and metadata. */
 export const appName = (process.env.APP_NAME ?? 'Platform').trim() || 'Platform';
 
