@@ -7,7 +7,7 @@ import {
   shouldReconcile,
 } from './payments.js';
 import { validateAutomation } from './automations.js';
-import { PERMISSIONS, ROLE_PERMISSIONS, rolesHavePermission } from './index.js';
+import { PERMISSIONS, ROLE_PERMISSIONS, rolesHavePermission, type Permission } from './index.js';
 
 describe('Fase 13 — unitarias dominio (policies, firmas, idempotencia, transiciones)', () => {
   it('RBAC matrix: cada permiso tiene al menos un rol y owner tiene todos', () => {
@@ -28,6 +28,31 @@ describe('Fase 13 — unitarias dominio (policies, firmas, idempotencia, transic
     // manager puede inventory:reserve pero no webhooks:manage
     expect(rolesHavePermission(['manager'], 'inventory:reserve')).toBe(true);
     expect(rolesHavePermission(['manager'], 'webhooks:manage')).toBe(false);
+  });
+
+  it('RBAC: gestión de API keys, flags y DLQ es solo owner/admin', () => {
+    const privileged: Permission[] = [
+      'api_keys:read',
+      'api_keys:manage',
+      'flags:manage',
+      'dlq:read',
+      'dlq:manage',
+    ];
+    for (const permission of privileged) {
+      expect(rolesHavePermission(['owner'], permission), `owner ${permission}`).toBe(true);
+      expect(rolesHavePermission(['admin'], permission), `admin ${permission}`).toBe(true);
+      for (const role of ['manager', 'operator', 'auditor'] as const) {
+        expect(rolesHavePermission([role], permission), `${role} ${permission}`).toBe(false);
+      }
+    }
+    // Reading flags stays available to every role that can read the tenant.
+    for (const role of ['owner', 'admin', 'manager', 'operator', 'auditor'] as const) {
+      expect(rolesHavePermission([role], 'flags:read'), `${role} flags:read`).toBe(true);
+    }
+    // The legacy read permission does not imply any administration right.
+    expect(rolesHavePermission(['auditor'], 'flags:manage')).toBe(false);
+    expect(rolesHavePermission(['manager'], 'dlq:read')).toBe(false);
+    expect(rolesHavePermission(['manager'], 'api_keys:read')).toBe(false);
   });
 
   it('payment state machine: transiciones válidas e inválidas', () => {
