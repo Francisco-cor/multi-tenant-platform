@@ -207,7 +207,7 @@ export function auditSpec(doc) {
   return { errors, warnings, operations };
 }
 
-export function loadRuntimeRoutes() {
+export function loadRuntimeContract() {
   const result = spawnSync(
     process.execPath,
     ['--import', 'tsx', fileURLToPath(import.meta.url), '--dump-routes'],
@@ -221,9 +221,71 @@ export function loadRuntimeRoutes() {
   if (result.status !== 0) {
     throw new Error(`failed to build Fastify app:\n${result.stderr || result.stdout}`);
   }
-  const line = result.stdout.split('\n').find((entry) => entry.startsWith('OPENAPI_ROUTES_JSON:'));
-  if (!line) throw new Error('route dump did not return OPENAPI_ROUTES_JSON');
-  return new Set(JSON.parse(line.slice('OPENAPI_ROUTES_JSON:'.length)));
+  const line = result.stdout.split('\n').find((entry) => entry.startsWith('OPENAPI_RUNTIME_JSON:'));
+  if (!line) throw new Error('route dump did not return OPENAPI_RUNTIME_JSON');
+  const parsed = JSON.parse(line.slice('OPENAPI_RUNTIME_JSON:'.length));
+  if (
+    !Array.isArray(parsed.routes) ||
+    !Array.isArray(parsed.apiKeyScopes) ||
+    !Array.isArray(parsed.webhookEndpointEvents)
+  ) {
+    throw new Error('route dump returned an unexpected shape');
+  }
+  return {
+    routes: new Set(parsed.routes),
+    apiKeyScopes: parsed.apiKeyScopes,
+    webhookEndpointEvents: parsed.webhookEndpointEvents,
+  };
+}
+
+function sameStringSet(left, right) {
+  const a = [...left].sort();
+  const b = [...right].sort();
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+/**
+ * Published enums must be the TypeScript allowlists, not a hand-copied list
+ * that drifts. The dump comes from the same tsx process that builds the app.
+ */
+export function auditContractEnums(doc, runtime) {
+  const errors = [];
+  const check = (schemaName, expected, label) => {
+    const schema = doc.components?.schemas?.[schemaName];
+    if (!schema || !Array.isArray(schema.enum)) {
+      errors.push(`components.schemas.${schemaName} must declare an enum`);
+      return;
+    }
+    if (!sameStringSet(schema.enum, expected)) {
+      errors.push(
+        `components.schemas.${schemaName}.enum does not match ${label}: ` +
+          `spec=${JSON.stringify(schema.enum)} source=${JSON.stringify(expected)}`,
+      );
+    }
+  };
+  check('ApiKeyScope', runtime.apiKeyScopes, 'API_KEY_SCOPES');
+  check('WebhookEventType', runtime.webhookEndpointEvents, 'WEBHOOK_ENDPOINT_EVENT_TYPES');
+  const createItems =
+    doc.paths?.['/v1/api-keys']?.post?.requestBody?.content?.['application/json']?.schema?.$ref;
+  if (createItems !== '#/components/schemas/CreateApiKeyRequest') {
+    errors.push('POST /v1/api-keys must reference CreateApiKeyRequest');
+  }
+  const scopesItems = doc.components?.schemas?.CreateApiKeyRequest?.properties?.scopes?.items?.$ref;
+  if (scopesItems !== '#/components/schemas/ApiKeyScope') {
+    errors.push('CreateApiKeyRequest.scopes.items must reference ApiKeyScope');
+  }
+  const webhookItems = [
+    ['WebhookEndpoint', 'components/schemas'],
+    ['CreateWebhookEndpointRequest', 'components/schemas'],
+    ['UpdateWebhookEndpointRequest', 'components/schemas'],
+  ];
+  for (const [name] of webhookItems) {
+    const ref = doc.components?.schemas?.[name]?.properties?.events?.items?.$ref;
+    if (ref !== '#/components/schemas/WebhookEventType') {
+      errors.push(`${name}.events.items must reference WebhookEventType`);
+    }
+  }
+  return errors;
 }
 
 export async function loadSpec() {
@@ -301,16 +363,57 @@ export function selfTest() {
   if (!missingIdempotency.errors.some((error) => error.includes('Idempotency-Key'))) {
     throw new Error('self-test: missing Idempotency-Key not detected');
   }
+  const enumMismatch = auditContractEnums(
+    {
+      components: {
+        schemas: {
+          ApiKeyScope: { enum: ['orders:read'] },
+          WebhookEventType: { enum: ['order.paid'] },
+          CreateApiKeyRequest: {
+            properties: { scopes: { items: { $ref: '#/components/schemas/ApiKeyScope' } } },
+          },
+        },
+      },
+      paths: {
+        '/v1/api-keys': {
+          post: {
+            requestBody: {
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/CreateApiKeyRequest' },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    {
+      routes: [],
+      apiKeyScopes: ['orders:read', 'orders:create'],
+      webhookEndpointEvents: ['order.paid'],
+    },
+  );
+  if (!enumMismatch.some((error) => error.includes('ApiKeyScope.enum'))) {
+    throw new Error('self-test: enum drift not detected');
+  }
   console.log('[openapi:check] OK: self-test fixtures');
 }
 
 async function dumpRoutes() {
   const { buildApp } = await import('../apps/api/src/app.ts');
+  const { API_KEY_SCOPES, WEBHOOK_ENDPOINT_EVENT_TYPES } =
+    await import('../packages/contracts/src/index.ts');
   const app = buildApp({ allowDevLogin: false });
   try {
     await app.ready();
     const routes = parsePrintRoutes(app.printRoutes({ commonPrefix: false }));
-    process.stdout.write(`OPENAPI_ROUTES_JSON:${JSON.stringify([...routes].sort())}\n`);
+    const payload = {
+      routes: [...routes].sort(),
+      apiKeyScopes: [...API_KEY_SCOPES],
+      webhookEndpointEvents: [...WEBHOOK_ENDPOINT_EVENT_TYPES],
+    };
+    process.stdout.write(`OPENAPI_RUNTIME_JSON:${JSON.stringify(payload)}\n`);
   } finally {
     await app.close();
   }
@@ -338,14 +441,20 @@ async function main() {
   if (audit.errors.length > 0) return;
   ok(`${audit.operations.length} operations documented`);
 
-  let runtimeRoutes;
+  let runtime;
   try {
-    runtimeRoutes = loadRuntimeRoutes();
+    runtime = loadRuntimeContract();
   } catch (error) {
     fail(String(error));
     return;
   }
+  const runtimeRoutes = runtime.routes;
   ok(`${runtimeRoutes.size} runtime route/method pairs`);
+
+  const enumErrors = auditContractEnums(doc, runtime);
+  for (const error of enumErrors) fail(error);
+  if (enumErrors.length === 0) ok('published enums match the TypeScript allowlists');
+  else return;
 
   const comparison = compareRoutes(specRoutes(doc), runtimeRoutes);
   for (const route of comparison.missingInSpec)

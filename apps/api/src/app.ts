@@ -13,7 +13,12 @@ import {
 } from '@platform/auth';
 import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { API_VERSION, metaResponse } from '@platform/contracts';
+import {
+  API_VERSION,
+  ApiKeyScopeSchema,
+  WebhookEndpointEventSchema,
+  metaResponse,
+} from '@platform/contracts';
 import {
   ISO_4217_CURRENCIES,
   PERMISSIONS,
@@ -296,7 +301,7 @@ const WebhookEndpointCreateSchema = z
       .max(2048)
       .refine((v) => v.startsWith('https://'), 'must be https'),
     secret: z.string().min(8).max(128).optional(),
-    events: z.array(z.string().min(3).max(80)).min(1).max(20),
+    events: z.array(WebhookEndpointEventSchema).min(1).max(20),
     status: z.enum(['active', 'disabled']).optional(),
   })
   .strict();
@@ -308,14 +313,14 @@ const WebhookEndpointUpdateSchema = z
       .max(2048)
       .refine((v) => v.startsWith('https://'), 'must be https')
       .optional(),
-    events: z.array(z.string().min(3).max(80)).min(1).max(20).optional(),
+    events: z.array(WebhookEndpointEventSchema).min(1).max(20).optional(),
     status: z.enum(['active', 'disabled', 'dead_letter']).optional(),
   })
   .strict();
 const ApiKeyCreateSchema = z
   .object({
     name: z.string().min(1).max(100),
-    scopes: z.array(z.string().min(1).max(40)).min(1).max(10),
+    scopes: z.array(ApiKeyScopeSchema).min(1).max(10),
     expiresInMs: z
       .number()
       .int()
@@ -665,6 +670,11 @@ const DOMAIN_ERRORS: Record<string, { status: number; code: string; message: str
 
 function mapDomainError(message: string): { status: number; code: string; message: string } | null {
   if (DOMAIN_ERRORS[message]) return DOMAIN_ERRORS[message];
+  // The store validates against the shared scope allowlist. The HTTP schema
+  // should catch this first, but a client error must never surface as a 500.
+  if (message === 'scopes_required' || message.startsWith('scope_invalid:')) {
+    return { status: 400, code: 'VALIDATION_ERROR', message: 'Invalid API key scope' };
+  }
   if (message.endsWith('_not_found')) {
     return { status: 404, code: 'NOT_FOUND', message: 'Resource not found' };
   }
@@ -1215,10 +1225,11 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   const enforceCsrf = (request: FastifyRequest): void => {
     if (CSRF_EXEMPT_METHODS.has(request.method)) return;
     const cookies = parseCookieHeader(request.headers.cookie);
+    // No session cookie means no ambient browser authority to protect: API
+    // keys and Bearer tokens are explicit Authorization-style credentials and
+    // are never attached automatically by the browser. If a session cookie is
+    // present it is always CSRF-checked, even when a Bearer header is also set.
     if (!cookies[SESSION_COOKIE]) return;
-    // A plain session cookie is always CSRF-checked, even if a Bearer header
-    // is also present. API keys are a separate M2M credential with no cookie.
-    if (requestApiKey(request) && !cookies[SESSION_COOKIE]) return;
 
     const origin = request.headers.origin;
     const secFetchSite = request.headers['sec-fetch-site'];
@@ -1415,6 +1426,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     if (context.authType === 'api_key') {
       if (!context.apiKeyScopes?.includes(permission)) {
         throw new RequestProblem(403, 'FORBIDDEN', 'API key scope is insufficient');
+      }
+      // Scopes are frozen when the key is created. A key must also stay within
+      // the permissions of its owner's *current* membership role, otherwise a
+      // demotion or a role change would leave the machine credential behind.
+      if (!rolesHavePermission(context.roles, permission)) {
+        throw new RequestProblem(403, 'FORBIDDEN', 'API key owner no longer has this permission');
       }
       return;
     }
@@ -3215,9 +3232,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.post('/v1/api-keys', { bodyLimit: SMALL_BODY_LIMIT }, async (request, reply) => {
     const context = await requireTenantContext(request);
     requireHumanAuth(context);
-    requirePermission(context, 'webhooks:manage');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'api_keys:manage');
     const body = parseOrThrow(ApiKeyCreateSchema, request.body);
     const auditFields = {
       action: 'api_key.created' as const,
@@ -3256,7 +3271,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.get('/v1/api-keys', async (request) => {
     const context = await requireTenantContext(request);
     requireHumanAuth(context);
-    requirePermission(context, 'webhooks:read');
+    requirePermission(context, 'api_keys:read');
     const query = parseOrThrow(
       z
         .object({
@@ -3291,9 +3306,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.delete('/v1/api-keys/:id', async (request) => {
     const context = await requireTenantContext(request);
     requireHumanAuth(context);
-    requirePermission(context, 'webhooks:manage');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'api_keys:manage');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'ApiKey id required');
     const auditFields = {
@@ -3324,9 +3337,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.post('/v1/api-keys/:id/rotate', { bodyLimit: SMALL_BODY_LIMIT }, async (request, reply) => {
     const context = await requireTenantContext(request);
     requireHumanAuth(context);
-    requirePermission(context, 'webhooks:manage');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'api_keys:manage');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'ApiKey id required');
     const auditFields = {
@@ -3804,12 +3815,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.get('/v1/files/:id/download', async (request) => handlePresignedDownload(request));
   app.get('/v1/files/:id/presigned-download', async (request) => handlePresignedDownload(request));
 
-  // --- DLQ admin (tenant-scoped, requires owner/admin + audit:read) ---
+  // --- DLQ admin (tenant-scoped, requires dlq:read/dlq:manage) ---
   app.get('/v1/dlq', async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'audit:read');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'dlq:read');
     const query = parseOrThrow(
       z.object({ limit: z.coerce.number().int().min(1).max(100).default(25) }),
       request.query,
@@ -3823,9 +3832,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.get('/v1/admin/dlq', async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'audit:read');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'dlq:read');
     const query = parseOrThrow(
       z.object({ limit: z.coerce.number().int().min(1).max(100).default(25) }),
       request.query,
@@ -3839,9 +3846,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   async function handleDlqReplay(request: FastifyRequest): Promise<unknown> {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'audit:read');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'dlq:manage');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'DLQ id required');
     try {
@@ -3873,9 +3878,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.post('/v1/dlq/:id/discard', async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'audit:read');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'dlq:manage');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'DLQ id required');
     const rec = await dlqStore.get(
@@ -3909,7 +3912,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   // --- Feature flags + kill switches (Fase 14) tenant-scoped ---
   app.get('/v1/flags', async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'organization:read');
+    requirePermission(context, 'flags:read');
     const flags = await featureFlagStore.list(context);
     return {
       data: flags.map((f) => ({
@@ -3923,7 +3926,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.get('/v1/flags/:flag', async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'organization:read');
+    requirePermission(context, 'flags:read');
     const params = request.params as { flag?: string };
     if (!params.flag) throw new RequestProblem(400, 'BAD_REQUEST', 'Flag name required');
     if (!/^[a-z0-9_]{3,64}$/.test(params.flag))
@@ -3935,9 +3938,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.put('/v1/flags/:flag', { bodyLimit: SMALL_BODY_LIMIT }, async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'audit:read');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'flags:manage');
     const params = request.params as { flag?: string };
     if (!params.flag) throw new RequestProblem(400, 'BAD_REQUEST', 'Flag name required');
     if (!/^[a-z0-9_]{3,64}$/.test(params.flag))

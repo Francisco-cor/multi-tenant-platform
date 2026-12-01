@@ -1378,7 +1378,7 @@ paths:
       tags: [API Keys]
       operationId: listApiKeys
       summary: Lista API keys
-      description: Solo autenticación humana.
+      description: Solo autenticación humana con `api_keys:read` (owner/admin).
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -1409,7 +1409,9 @@ paths:
       tags: [API Keys]
       operationId: createApiKey
       summary: Crea una API key
-      description: Solo owner/admin con sesión humana; el valor raw se devuelve una vez.
+      description: |
+        Solo owner/admin con sesión humana (`api_keys:manage`); el valor raw se
+        devuelve una vez. Los scopes deben pertenecer a `ApiKeyScope`.
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -1441,6 +1443,7 @@ paths:
       tags: [API Keys]
       operationId: revokeApiKey
       summary: Revoca una API key
+      description: Requiere `api_keys:manage` y sesión humana (owner/admin).
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -1468,7 +1471,7 @@ paths:
       tags: [API Keys]
       operationId: rotateApiKey
       summary: Rota una API key
-      description: Revoca la anterior y devuelve el nuevo valor raw una vez.
+      description: Requiere `api_keys:manage` y sesión humana (owner/admin); revoca la anterior y devuelve el nuevo valor raw una vez.
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -1789,11 +1792,10 @@ paths:
       tags: [DLQ]
       operationId: listDlq
       summary: Lista la dead-letter queue
-      description: Requiere owner/admin y permiso `audit:read`.
+      description: Requiere `dlq:read` (owner/admin).
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - name: limit
           in: query
@@ -1825,7 +1827,6 @@ paths:
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - name: limit
           in: query
@@ -1856,7 +1857,6 @@ paths:
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -1884,7 +1884,6 @@ paths:
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -1912,7 +1911,6 @@ paths:
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/Id'
       responses:
@@ -2045,11 +2043,10 @@ paths:
       tags: [Feature Flags]
       operationId: updateFlag
       summary: Actualiza un flag
-      description: Requiere owner/admin y permiso `audit:read`; escribe auditoría `flag.updated`.
+      description: Requiere `flags:manage` (owner/admin); escribe auditoría `flag.updated`.
       security:
         - cookieAuth: []
         - bearerAuth: []
-        - apiKeyAuth: []
       parameters:
         - $ref: '#/components/parameters/FlagName'
       requestBody:
@@ -2131,7 +2128,11 @@ components:
       type: apiKey
       in: header
       name: X-Api-Key
-      description: API key `pk_...`; las rutas que la aceptan comprueban el scope requerido por la operación.
+      description: |
+        API key `pk_...`; la operación exige que el scope incluya el permiso y
+        que el rol actual del propietario siga permitiéndolo (intersección
+        scope ∩ rol). Una degradación del propietario reduce la autoridad de
+        todas sus keys sin esperar a que se revoquen.
     webhookHmac:
       type: apiKey
       in: header
@@ -2723,6 +2724,36 @@ components:
         reason:
           type: string
           description: Motivo cuando el estado es `unresolved`.
+    WebhookEventType:
+      type: string
+      description: |
+        Eventos que produce el outbox más los comodines `*` (todos) y `generic`.
+        Los alias de trigger como `file.ready` no son eventos emitidos.
+      enum:
+        - file.created
+        - inventory.reserved
+        - order.created
+        - order.paid
+        - order.failed
+        - order.reconciled_paid
+        - payment.created
+        - payment.paid
+        - payment.failed
+        - payment.unknown
+        - payment.webhook_paid
+        - payment.webhook_failed
+        - payment.webhook_unknown
+        - payment.reconciled_paid
+        - payment.reconciled_failed
+        - payment.reconciled_unknown
+        - payment.paid_after_failure
+        - payment.reconciliation_required
+        - order.paid_after_failure
+        - webhook.created
+        - webhook.secret_rotated
+        - webhook.replayed
+        - '*'
+        - generic
     WebhookEndpoint:
       type: object
       required: [id, url, events, status, version]
@@ -2731,7 +2762,7 @@ components:
         url: { type: string, format: uri, pattern: '^https://' }
         events:
           type: array
-          items: { type: string }
+          items: { $ref: '#/components/schemas/WebhookEventType' }
         status: { type: string, enum: [active, disabled, dead_letter] }
         version: { type: integer, minimum: 1 }
     WebhookEndpointResponse:
@@ -2774,7 +2805,7 @@ components:
           type: array
           minItems: 1
           maxItems: 20
-          items: { type: string, minLength: 3, maxLength: 80 }
+          items: { $ref: '#/components/schemas/WebhookEventType' }
         status: { type: string, enum: [active, disabled] }
     UpdateWebhookEndpointRequest:
       type: object
@@ -2785,7 +2816,7 @@ components:
           type: array
           minItems: 1
           maxItems: 20
-          items: { type: string, minLength: 3, maxLength: 80 }
+          items: { $ref: '#/components/schemas/WebhookEventType' }
         status: { type: string, enum: [active, disabled, dead_letter] }
     WebhookDeliverySummary:
       type: object
@@ -2856,6 +2887,20 @@ components:
       properties:
         status: { type: string, enum: [processed, already_processed] }
         eventId: { type: string }
+    ApiKeyScope:
+      type: string
+      description: Scope válido para una API key (allowlist compartida con el store y el schema HTTP).
+      enum:
+        - webhooks:read
+        - webhooks:manage
+        - orders:read
+        - orders:create
+        - inventory:read
+        - files:read
+        - files:upload
+        - audit:read
+        - automations:read
+        - automations:manage
     ApiKey:
       type: object
       required: [id, prefix, name, scopes]
@@ -2865,7 +2910,7 @@ components:
         name: { type: string }
         scopes:
           type: array
-          items: { type: string }
+          items: { $ref: '#/components/schemas/ApiKeyScope' }
         expiresAt: { type: [integer, 'null'] }
         lastUsedAt: { type: [integer, 'null'] }
         createdAt: { type: integer }
@@ -2882,7 +2927,7 @@ components:
             name: { type: string }
             scopes:
               type: array
-              items: { type: string }
+              items: { $ref: '#/components/schemas/ApiKeyScope' }
         raw: { type: string }
     ApiKeyListResponse:
       type: object
@@ -2903,7 +2948,7 @@ components:
           type: array
           minItems: 1
           maxItems: 10
-          items: { type: string, minLength: 1, maxLength: 40 }
+          items: { $ref: '#/components/schemas/ApiKeyScope' }
         expiresInMs:
           type: integer
           minimum: 60000

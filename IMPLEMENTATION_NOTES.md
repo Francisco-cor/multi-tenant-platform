@@ -100,3 +100,37 @@ actual risk (a silently NOT VALID constraint on a live database) is caught by
 0036, which validates every constraint 0007 owns that is still NOT VALID and
 aborts on failure, and by the catalog invariant test, which fails if any FK is
 left NOT VALID.
+
+## API authorization hardening (B-07, B-14, B-18, B-32, B-33, L-01, L-02, L-03, L-04, L-07)
+
+**UI follow-up (out of scope: `apps/web/` is owned by another workstream).**
+`apps/web/lib/permissions.ts` keeps its own copy of the permission strings. It
+was not updated, so it does not know about `api_keys:*`, `flags:*` or `dlq:*`.
+No current web screen calls the newly gated routes, so nothing breaks today;
+any future API-key, feature-flag or DLQ admin screen must add those strings (or
+import them from `@platform/domain`, which the web app does not depend on yet).
+
+**Machine credentials no longer reach flags or the DLQ (deliberate).**
+`flags:*` and `dlq:*` are not part of `ApiKeyScope`, and those operations no
+longer advertise `apiKeyAuth` in OpenAPI. An integration that used an
+`audit:read` key to update a flag or replay a DLQ entry must move to a human
+session. This is the intended consequence of replacing the borrowed
+`audit:read` gate with dedicated permissions; announce it before deploying.
+
+**`file.ready` is no longer accepted on webhook endpoints.**
+It is an automation trigger alias whose canonical event is `file.created`, so
+subscribing to it never delivered anything. Existing endpoint rows are not
+rewritten (the fan-out only matches concrete event types and wildcards), but a
+create or PATCH that resubmits `file.ready` now returns 400.
+
+**`x-permission` was not added to the OpenAPI operations.**
+The route → permission invariant lives in `apps/api/src/route-permissions.ts`
+and `route-permissions.test.ts`. If the spec is annotated later, wire
+`scripts/check-openapi.mjs` to compare `x-permission` with the manifest, the
+same way it now compares the `ApiKeyScope`/`WebhookEventType` enums with the
+TypeScript allowlists.
+
+**B-07 is a behaviour change for existing keys.**
+A key whose frozen scope is wider than its owner's current role now returns 403
+instead of working. That is the point of the fix; mention it in the release
+notes (this branch does not edit `CHANGELOG.md`).

@@ -51,12 +51,12 @@ async function setup() {
     if (typeof value !== 'string') throw new Error('session_cookie_missing');
     return value.split(';', 1)[0] ?? '';
   };
-  const createKey = async (cookie: string): Promise<string> => {
+  const createKey = async (cookie: string, scopes: string[] = ['orders:read']): Promise<string> => {
     const response = await app.inject({
       method: 'POST',
       url: '/v1/api-keys',
       headers: { cookie, host: 'acme.app.localhost' },
-      payload: { name: 'orders-reader', scopes: ['orders:read'] },
+      payload: { name: 'orders-reader', scopes },
     });
     expect(response.statusCode).toBe(201);
     return response.json().raw as string;
@@ -130,6 +130,59 @@ describe('F-04 API key lifecycle follows the creator membership', () => {
     expect((await callWithKey(fresh)).statusCode).toBe(200);
     // The pre-removal credential stays dead after re-adding.
     expect((await callWithKey(raw)).statusCode).toBe(401);
+    await app.close();
+  });
+});
+
+describe('B-07 API keys are bounded by the owner role and by their own scope', () => {
+  it('denies a write after the owner is demoted, while reads the role still allows keep working', async () => {
+    const { app, store, login, createKey } = await setup();
+    const cookie = await login('user-key-owner');
+    const raw = await createKey(cookie, ['orders:read', 'orders:create']);
+
+    const before = await app.inject({
+      method: 'GET',
+      url: '/v1/orders',
+      headers: { host: 'acme.app.localhost', 'x-api-key': raw },
+    });
+    expect(before.statusCode).toBe(200);
+
+    await store.updateMembershipRole(
+      { tenantId: 'tenant-acme', requestId: 'demote', userId: 'user-key-owner' },
+      'membership-key-owner',
+      'auditor',
+    );
+
+    const write = await app.inject({
+      method: 'POST',
+      url: '/v1/orders',
+      headers: { host: 'acme.app.localhost', 'x-api-key': raw },
+    });
+    expect(write.statusCode).toBe(403);
+    expect(write.json().error.message).toBe('API key owner no longer has this permission');
+
+    // Auditor still holds orders:read, so a read-only key keeps working.
+    const after = await app.inject({
+      method: 'GET',
+      url: '/v1/orders',
+      headers: { host: 'acme.app.localhost', 'x-api-key': raw },
+    });
+    expect(after.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('denies a write when the key scope is narrower than the owner role', async () => {
+    const { app, login, createKey } = await setup();
+    const cookie = await login('user-key-owner');
+    const raw = await createKey(cookie, ['orders:read']);
+
+    const write = await app.inject({
+      method: 'POST',
+      url: '/v1/orders',
+      headers: { host: 'acme.app.localhost', 'x-api-key': raw },
+    });
+    expect(write.statusCode).toBe(403);
+    expect(write.json().error.message).toBe('API key scope is insufficient');
     await app.close();
   });
 });

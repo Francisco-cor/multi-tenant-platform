@@ -284,4 +284,41 @@ suite('persistent API tenant isolation', () => {
     });
     expect(response.statusCode).toBe(400);
   });
+  it('records the inviter as created_by when an invitation is accepted', async () => {
+    const ownerLogin = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/dev-login',
+      payload: { userId: userA },
+    });
+    const ownerCookie = sessionCookie(ownerLogin);
+    const invitation = await app.inject({
+      method: 'POST',
+      url: '/v1/members/invitations',
+      headers: { host: `api-a-${tenantA}.app.localhost`, cookie: ownerCookie },
+      payload: { email: `c-${userC}@example.test`, role: 'operator' },
+    });
+    expect(invitation.statusCode).toBe(201);
+    const token = invitation.json().token as string;
+    expect(token).toBeTruthy();
+
+    const inviteeLogin = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/dev-login',
+      payload: { userId: userC },
+    });
+    const inviteeCookie = sessionCookie(inviteeLogin);
+    const accepted = await app.inject({
+      method: 'POST',
+      url: `/v1/members/invitations/${token}/accept`,
+      headers: { host: `api-a-${tenantA}.app.localhost`, cookie: inviteeCookie },
+    });
+    expect(accepted.statusCode).toBe(200);
+
+    const rows = await admin`
+      select created_by from memberships
+      where tenant_id = ${tenantA}::uuid and user_id = ${userC}::uuid
+    `;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.created_by).toBe(userA);
+  });
 });

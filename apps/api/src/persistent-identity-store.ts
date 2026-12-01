@@ -717,8 +717,8 @@ export class PersistentIdentityStore implements IdentityStore {
       `);
       if (!existing[0]) {
         await transaction.execute(sql`
-          insert into memberships (tenant_id, user_id, role, active)
-          values (${input.expectedOrganizationId}::uuid, ${input.userId}::uuid, ${invitation.role}, true)
+          insert into memberships (tenant_id, user_id, role, active, created_by)
+          values (${input.expectedOrganizationId}::uuid, ${input.userId}::uuid, ${invitation.role}, true, ${invitation.invited_by}::uuid)
         `);
       }
       return {

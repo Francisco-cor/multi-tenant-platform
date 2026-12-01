@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { isApiKeyScope } from '@platform/contracts';
 import { sql } from '@platform/db';
 import {
   createDatabase,
@@ -29,22 +30,11 @@ export interface CreateApiKeyInput {
   createdBy: string;
 }
 
-const VALID_SCOPES = new Set([
-  'webhooks:read',
-  'webhooks:manage',
-  'orders:read',
-  'orders:create',
-  'inventory:read',
-  'files:read',
-  'files:upload',
-  'audit:read',
-  'automations:read',
-  'automations:manage',
-]);
-
 export function validateScopes(scopes: string[]): void {
   if (!Array.isArray(scopes) || scopes.length === 0) throw new Error('scopes_required');
-  for (const s of scopes) if (!VALID_SCOPES.has(s)) throw new Error(`scope_invalid:${s}`);
+  for (const scope of scopes) {
+    if (!isApiKeyScope(scope)) throw new Error(`scope_invalid:${scope}`);
+  }
 }
 
 export function generateApiKey(): { raw: string; prefix: string; hash: string } {

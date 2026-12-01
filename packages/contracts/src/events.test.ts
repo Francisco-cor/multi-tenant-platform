@@ -8,8 +8,10 @@ import {
   EventEnvelopeSchema,
   ORDER_STATUS_EVENTS,
   PLATFORM_EVENT_TYPES,
+  WEBHOOK_ENDPOINT_EVENT_TYPES,
   getEventPayloadSchema,
   isAutomationTriggerForEvent,
+  isWebhookEndpointEvent,
   orderEventForStatus,
   resolveAutomationEventType,
   supportsEventPayloadVersion,
@@ -187,5 +189,26 @@ describe('order state contract', () => {
     expect(orderEventForStatus('failed')).toBe('order.failed');
     expect(orderEventForStatus('pending_payment')).toBe('order.created');
     expect(orderEventForStatus('completed')).toBeNull();
+  });
+});
+
+describe('webhook endpoint event allowlist', () => {
+  it('contains exactly the emitted registry plus both wildcards', () => {
+    expect([...WEBHOOK_ENDPOINT_EVENT_TYPES].sort()).toEqual(
+      [...PLATFORM_EVENT_TYPES, '*', 'generic'].sort(),
+    );
+    for (const eventType of PLATFORM_EVENT_TYPES) {
+      expect(isWebhookEndpointEvent(eventType), eventType).toBe(true);
+    }
+    expect(isWebhookEndpointEvent('*')).toBe(true);
+    expect(isWebhookEndpointEvent('generic')).toBe(true);
+  });
+
+  it('rejects unknown names and the file.ready trigger alias', () => {
+    expect(isWebhookEndpointEvent('orders.paid')).toBe(false);
+    expect(isWebhookEndpointEvent('order.payed')).toBe(false);
+    // file.ready is an automation trigger alias; producers emit file.created.
+    expect(isWebhookEndpointEvent('file.ready')).toBe(false);
+    expect(isWebhookEndpointEvent('')).toBe(false);
   });
 });

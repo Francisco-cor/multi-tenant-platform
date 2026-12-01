@@ -80,6 +80,12 @@ export const PERMISSIONS = [
   'webhooks:read',
   'webhooks:manage',
   'webhooks:replay',
+  'api_keys:read',
+  'api_keys:manage',
+  'flags:read',
+  'flags:manage',
+  'dlq:read',
+  'dlq:manage',
   'audit:read',
   'billing:manage',
 ] as const;
@@ -107,6 +113,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'files:upload',
     'automations:read',
     'webhooks:read',
+    'flags:read',
     'audit:read',
   ],
   operator: [
@@ -119,6 +126,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'inventory:reserve',
     'files:read',
     'files:upload',
+    'flags:read',
   ],
   auditor: [
     'organization:read',
@@ -127,6 +135,7 @@ export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'orders:read',
     'inventory:read',
     'files:read',
+    'flags:read',
     'audit:read',
   ],
 };
@@ -169,6 +178,9 @@ export const RESOURCES = [
   'files',
   'automations',
   'webhooks',
+  'api_keys',
+  'flags',
+  'dlq',
   'audit',
   'billing',
 ] as const;
