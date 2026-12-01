@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 /**
  * API contract: Idempotency-Key is 16–255 chars of
@@ -10,8 +10,27 @@ export function isIdempotencyKey(value: unknown): value is string {
   return typeof value === 'string' && IDEMPOTENCY_KEY.test(value);
 }
 
+/** Nonce for a freshly rendered order form. */
+export function generateOrderNonce(): string {
+  return randomUUID().replace(/-/gu, '');
+}
+
+/**
+ * Reuses the intent carried back by a failed submission, replacing only a
+ * missing or tampered value. The hidden field therefore survives the error
+ * redirect, so retrying the same submission reuses the same idempotency key.
+ */
+export function resolveOrderNonce(requested: unknown): string {
+  return isIdempotencyKey(requested) ? requested : generateOrderNonce();
+}
+
+/** Query parameters that carry an order intent across an error redirect. */
+export function orderIntentParams(nonce: unknown): Record<string, string> {
+  return isIdempotencyKey(nonce) ? { intent: nonce } : {};
+}
+
 export interface OrderIntent {
-  /** Random nonce rendered with the form. One nonce per rendered form. */
+  /** Nonce rendered with the form and carried back when the submission fails. */
   nonce: string;
   branchId: string;
   amountCents: number;

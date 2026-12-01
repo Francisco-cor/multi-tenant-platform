@@ -6,6 +6,7 @@ import { SubmitButton } from '@/components/submit-button';
 import { listBranches, listOrders } from '@/lib/api';
 import { getPageContext } from '@/lib/context';
 import { formatDate, formatMoney, shortId } from '@/lib/format';
+import { resolveOrderNonce } from '@/lib/idempotency';
 import type { MessageKey } from '@/lib/i18n';
 import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
@@ -46,7 +47,7 @@ export default async function OrdersPage({
   const error = await firstParam(searchParams, 'error');
   const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
-  const idempotencyNonce = crypto.randomUUID().replace(/-/gu, '');
+  const idempotencyNonce = resolveOrderNonce(await firstParam(searchParams, 'intent'));
 
   return (
     <div className="stack">
@@ -125,7 +126,12 @@ export default async function OrdersPage({
               <input type="hidden" name="idempotencyKey" value={idempotencyNonce} />
               <div className="field">
                 <label htmlFor="order-branch">{t('orders.branchLabel')}</label>
-                <select id="order-branch" name="branchId" required defaultValue={branchItems[0]?.id}>
+                <select
+                  id="order-branch"
+                  name="branchId"
+                  required
+                  defaultValue={branchItems[0]?.id}
+                >
                   {branchItems.map((branch) => (
                     <option key={branch.id} value={branch.id}>
                       {branch.name}
