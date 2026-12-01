@@ -37,6 +37,22 @@ export function validateScopes(scopes: string[]): void {
   }
 }
 
+/**
+ * `last_used_at` is an operator convenience, not an audit record. Updating it on
+ * every request turns each API-key read into a row lock, a WAL write and index
+ * maintenance on a hot table, and serialises concurrent callers on one key
+ * (B-12). Refresh it at most once per window; the first use always writes.
+ */
+export const API_KEY_LAST_USED_THROTTLE_MS = 60_000;
+
+export function shouldRefreshLastUsed(
+  lastUsedAt: number | null,
+  now: number,
+  throttleMs = API_KEY_LAST_USED_THROTTLE_MS,
+): boolean {
+  return lastUsedAt === null || now - lastUsedAt >= throttleMs;
+}
+
 export function generateApiKey(): { raw: string; prefix: string; hash: string } {
   const raw = `pk_${randomBytes(24).toString('base64url')}`;
   const prefix = raw.slice(0, 8);
@@ -45,6 +61,34 @@ export function generateApiKey(): { raw: string; prefix: string; hash: string } 
 }
 
 const MAX_PREFIX_ATTEMPTS = 5;
+
+/**
+ * The per-tenant pre-check cannot see another tenant's prefix because RLS
+ * scopes `api_keys`, while `api_key_prefix_unique` is global. A collision from
+ * the insert aborts the transaction (Postgres refuses further statements), so
+ * callers must retry the whole transaction to avoid a permanent 409 (B-17).
+ */
+export function isApiKeyPrefixCollision(error: unknown): boolean {
+  // Drizzle wraps driver errors in a DrizzleQueryError, so walk the cause chain.
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current; depth += 1) {
+    const candidate = current as
+      | { code?: unknown; constraint_name?: unknown; message?: unknown; cause?: unknown }
+      | null
+      | undefined;
+    if (candidate?.code === '23505') {
+      if (candidate.constraint_name === 'api_key_prefix_unique') return true;
+      if (
+        typeof candidate.message === 'string' &&
+        candidate.message.includes('api_key_prefix_unique')
+      ) {
+        return true;
+      }
+    }
+    current = candidate?.cause;
+  }
+  return false;
+}
 
 /** Cursor is the last (createdAt, id) pair, base64url-encoded. */
 function encodeApiKeyCursor(record: ApiKeyRecord): string {
@@ -211,16 +255,21 @@ export class InMemoryApiKeyStore implements ApiKeyStore {
 
   async verify(prefix: string, raw: string, tenantId?: string): Promise<ApiKeyRecord | null> {
     const hash = createHash('sha256').update(raw).digest('hex');
+    const now = Date.now();
     for (const k of this.keys.values()) {
       if (
         k.prefix === prefix &&
         (!tenantId || k.tenantId === tenantId) &&
         hashesMatch(k.hash, hash) &&
         !k.revokedAt &&
-        (!k.expiresAt || k.expiresAt > Date.now())
+        (!k.expiresAt || k.expiresAt > now)
       ) {
-        k.lastUsedAt = Date.now();
-        this.keys.set(k.id, k);
+        // Same throttling as the persistent adapter: the timestamp is
+        // approximate by one window (B-12).
+        if (shouldRefreshLastUsed(k.lastUsedAt, now)) {
+          k.lastUsedAt = now;
+          this.keys.set(k.id, k);
+        }
         return k;
       }
     }
@@ -266,14 +315,16 @@ function mapApiKeyRow(row: ApiKeyRow): ApiKeyRecord {
 
 /**
  * Pick a prefix that is not present in the global unique index. Checking before
- * the insert avoids aborting the transaction on the rare 23505 (a failed INSERT
- * poisons the rest of the transaction, so it cannot be retried in place).
+ * the insert avoids aborting a transaction on the common same-tenant collision.
+ * The check runs under RLS, so it cannot see other tenants' prefixes; the
+ * insert-level collision is retried transaction-wide by the caller (B-17).
  */
 async function reserveUniquePrefix(
   tx: DatabaseExecutor,
+  generateKey: () => { raw: string; prefix: string; hash: string },
 ): Promise<{ raw: string; prefix: string; hash: string }> {
   for (let attempt = 0; attempt < MAX_PREFIX_ATTEMPTS; attempt += 1) {
-    const generated = generateApiKey();
+    const generated = generateKey();
     const rows = await tx.execute<{ exists: boolean }>(sql`
       select exists(select 1 from api_keys where prefix = ${generated.prefix}) as exists
     `);
@@ -282,9 +333,23 @@ async function reserveUniquePrefix(
   throw new Error('prefix_collision');
 }
 
+export interface PersistentApiKeyStoreOptions {
+  /**
+   * Candidate generator, defaulting to the CSPRNG. Tests override it to force a
+   * deterministic cross-tenant prefix collision.
+   */
+  generateKey?: (() => { raw: string; prefix: string; hash: string }) | undefined;
+}
+
 export class PersistentApiKeyStore implements ApiKeyStore {
-  constructor(private readonly db: DatabaseHandle) {
+  private readonly generateKey: () => { raw: string; prefix: string; hash: string };
+
+  constructor(
+    private readonly db: DatabaseHandle,
+    options: PersistentApiKeyStoreOptions = {},
+  ) {
     if (!db.role) throw new Error('database_role_required');
+    this.generateKey = options.generateKey ?? generateApiKey;
   }
 
   async close(): Promise<void> {
@@ -304,17 +369,27 @@ export class PersistentApiKeyStore implements ApiKeyStore {
     const expiresAt = input.expiresInMs
       ? new Date(Date.now() + input.expiresInMs).toISOString()
       : null;
-    return withTenantTransaction(this.db, context, async (tx) => {
-      const generated = await reserveUniquePrefix(tx);
-      const rows = await tx.execute<ApiKeyRow>(sql`
-        insert into api_keys (tenant_id, prefix, hash, scopes, name, expires_at, created_by)
-        values (${context.tenantId}::uuid, ${generated.prefix}, ${generated.hash}, ${scopesJson}::jsonb, ${input.name}, ${expiresAt}::timestamptz, ${input.createdBy}::uuid)
-        returning ${sql.raw(API_KEY_COLUMNS)}
-      `);
-      const row = rows[0];
-      if (!row) throw new Error('api_key_create_failed');
-      return { record: mapApiKeyRow(row), raw: generated.raw };
-    });
+    // A cross-tenant prefix collision is only visible to the global unique
+    // index. The failed INSERT aborts its transaction, so retry the whole unit
+    // with fresh candidates instead of returning 409 (B-17).
+    for (let attempt = 0; attempt < MAX_PREFIX_ATTEMPTS; attempt += 1) {
+      try {
+        return await withTenantTransaction(this.db, context, async (tx) => {
+          const generated = await reserveUniquePrefix(tx, this.generateKey);
+          const rows = await tx.execute<ApiKeyRow>(sql`
+            insert into api_keys (tenant_id, prefix, hash, scopes, name, expires_at, created_by)
+            values (${context.tenantId}::uuid, ${generated.prefix}, ${generated.hash}, ${scopesJson}::jsonb, ${input.name}, ${expiresAt}::timestamptz, ${input.createdBy}::uuid)
+            returning ${sql.raw(API_KEY_COLUMNS)}
+          `);
+          const row = rows[0];
+          if (!row) throw new Error('api_key_create_failed');
+          return { record: mapApiKeyRow(row), raw: generated.raw };
+        });
+      } catch (error) {
+        if (!isApiKeyPrefixCollision(error)) throw error;
+      }
+    }
+    throw new Error('prefix_collision');
   }
 
   async list(
@@ -368,12 +443,18 @@ export class PersistentApiKeyStore implements ApiKeyStore {
       const row = rows[0];
       if (!row || !hashesMatch(row.hash, hash)) return null;
       if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) return null;
+      // Refresh at most once per window (B-12). The update is conditional so
+      // concurrent replicas cannot each queue a write for the same key.
       const used = await tx.execute<{ last_used_at: string }>(sql`
         update api_keys set last_used_at = now(), updated_at = now()
         where id = ${row.id}::uuid and tenant_id = ${tenantId}::uuid
+          and (
+            last_used_at is null
+            or last_used_at <= now() - (${API_KEY_LAST_USED_THROTTLE_MS}::text || ' milliseconds')::interval
+          )
         returning last_used_at
       `);
-      return mapApiKeyRow({ ...row, last_used_at: used[0]?.last_used_at ?? null });
+      return mapApiKeyRow({ ...row, last_used_at: used[0]?.last_used_at ?? row.last_used_at });
     });
   }
 
@@ -381,27 +462,34 @@ export class PersistentApiKeyStore implements ApiKeyStore {
     context: StoreTenantContext,
     id: string,
   ): Promise<{ record: ApiKeyRecord; raw: string }> {
-    return withTenantTransaction(this.db, context, async (tx) => {
-      const rows = await tx.execute<ApiKeyRow>(sql`
-        select ${sql.raw(API_KEY_COLUMNS)}
-        from api_keys
-        where id=${id}::uuid and tenant_id=${context.tenantId}::uuid for update
-      `);
-      const existing = rows[0];
-      if (!existing || existing.revoked_at) throw new Error('api_key_not_found');
-      const generated = await reserveUniquePrefix(tx);
-      await tx.execute(
-        sql`update api_keys set revoked_at=now(), updated_at=now() where id=${id}::uuid`,
-      );
-      const newId = randomUUID();
-      const newRows = await tx.execute<ApiKeyRow>(sql`
-        insert into api_keys (id, tenant_id, prefix, hash, scopes, name, expires_at, created_by)
-        values (${newId}::uuid, ${context.tenantId}::uuid, ${generated.prefix}, ${generated.hash}, ${existing.scopes}::jsonb, ${existing.name}, ${existing.expires_at}::timestamptz, ${context.userId ?? existing.created_by}::uuid)
-        returning ${sql.raw(API_KEY_COLUMNS)}
-      `);
-      const row = newRows[0];
-      if (!row) throw new Error('api_key_rotate_failed');
-      return { record: mapApiKeyRow(row), raw: generated.raw };
-    });
+    for (let attempt = 0; attempt < MAX_PREFIX_ATTEMPTS; attempt += 1) {
+      try {
+        return await withTenantTransaction(this.db, context, async (tx) => {
+          const rows = await tx.execute<ApiKeyRow>(sql`
+            select ${sql.raw(API_KEY_COLUMNS)}
+            from api_keys
+            where id=${id}::uuid and tenant_id=${context.tenantId}::uuid for update
+          `);
+          const existing = rows[0];
+          if (!existing || existing.revoked_at) throw new Error('api_key_not_found');
+          const generated = await reserveUniquePrefix(tx, this.generateKey);
+          await tx.execute(
+            sql`update api_keys set revoked_at=now(), updated_at=now() where id=${id}::uuid`,
+          );
+          const newId = randomUUID();
+          const newRows = await tx.execute<ApiKeyRow>(sql`
+            insert into api_keys (id, tenant_id, prefix, hash, scopes, name, expires_at, created_by)
+            values (${newId}::uuid, ${context.tenantId}::uuid, ${generated.prefix}, ${generated.hash}, ${existing.scopes}::jsonb, ${existing.name}, ${existing.expires_at}::timestamptz, ${context.userId ?? existing.created_by}::uuid)
+            returning ${sql.raw(API_KEY_COLUMNS)}
+          `);
+          const row = newRows[0];
+          if (!row) throw new Error('api_key_rotate_failed');
+          return { record: mapApiKeyRow(row), raw: generated.raw };
+        });
+      } catch (error) {
+        if (!isApiKeyPrefixCollision(error)) throw error;
+      }
+    }
+    throw new Error('prefix_collision');
   }
 }

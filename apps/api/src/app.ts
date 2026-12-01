@@ -67,6 +67,9 @@ import {
   extractCorrelation,
   generateTraceId,
   getCorrelation,
+  isMetricsRequestAuthorized,
+  metricsAuthTokenFromEnv,
+  sanitizeRequestId,
   setCorrelationPatch,
 } from '@platform/observability';
 import {
@@ -817,7 +820,8 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   const health: HealthProbe = options.health ?? createHealthProbe();
   const sessionCookieDomain =
     options.sessionCookieDomain ?? process.env.SESSION_COOKIE_DOMAIN ?? undefined;
-  const metricsToken = options.metricsToken ?? process.env.METRICS_TOKEN ?? undefined;
+  // One env name and one comparison helper for both API and worker /metrics (B-29).
+  const metricsToken = options.metricsToken ?? metricsAuthTokenFromEnv();
   const oidcEmailVerified =
     options.oidcEmailVerified ??
     (process.env.OIDC_EMAIL_VERIFIED === 'require'
@@ -930,10 +934,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     // an explicitly configured reverse proxy. Boolean `true` is rejected in
     // production-like environments because any peer could spoof the source IP.
     trustProxy: trustProxy as unknown as boolean | string[],
+    // The raw header is written to audit rows, echoed and logged, so it must
+    // pass the same sanitiser as the correlation context: a client-supplied id
+    // is kept when it matches the bounded pattern and replaced with a UUID
+    // otherwise (B-22).
     genReqId: (req) =>
-      (req.headers['x-request-id'] as string) ??
-      (req.headers['x-correlation-id'] as string) ??
-      randomUUID(),
+      sanitizeRequestId(req.headers['x-request-id'] ?? req.headers['x-correlation-id']),
   });
 
   registerSecurity(app, {
@@ -1578,11 +1584,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   });
   app.get('/metrics', async (request, reply) => {
     if (metricsToken) {
-      const authorization = request.headers.authorization;
-      const presented = authorization?.startsWith('Bearer ')
-        ? authorization.slice('Bearer '.length).trim()
-        : '';
-      if (!presented || !safeEqual(presented, metricsToken)) {
+      if (!isMetricsRequestAuthorized(request.headers, metricsToken)) {
         metrics.recordMetricsScrapeDenied();
         return reply.status(403).send(errorBody(request.id, 'FORBIDDEN', 'Metrics token required'));
       }

@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { metrics } from '@platform/observability';
+import { isMetricsRequestAuthorized, metrics } from '@platform/observability';
 import type { QueueFactory, QueueHealth } from './queues.js';
 import { workerMetrics } from './worker-metrics.js';
 
@@ -35,6 +35,8 @@ export interface ReadinessOptions {
   outboxLagLimitSeconds?: number | undefined;
   /** Ready degrades when the oldest pending DLQ row is older than this. */
   dlqAgeLimitSeconds?: number | undefined;
+  /** Queue/Redis health is cached for this long so probes do not ping Redis. */
+  healthCacheMs?: number | undefined;
 }
 
 /**
@@ -50,6 +52,7 @@ export class WorkerReadinessState {
   private readonly lagPollStaleMs: number;
   private readonly outboxLagLimitSeconds: number;
   private readonly dlqAgeLimitSeconds: number;
+  private readonly healthCacheMs: number;
   private database = false;
   private consumers = false;
   private relay = false;
@@ -62,6 +65,8 @@ export class WorkerReadinessState {
   private lastRelayTickAt: number | null = null;
   private lastSchedulerTickAt: number | null = null;
   private lastLagPollAt: number | null = null;
+  private cachedQueueHealth: QueueHealth | null = null;
+  private cachedQueueHealthAt = 0;
 
   constructor(options: ReadinessOptions = {}) {
     this.now = options.now ?? Date.now;
@@ -70,6 +75,7 @@ export class WorkerReadinessState {
     this.lagPollStaleMs = options.lagPollStaleMs ?? 30_000;
     this.outboxLagLimitSeconds = options.outboxLagLimitSeconds ?? 300;
     this.dlqAgeLimitSeconds = options.dlqAgeLimitSeconds ?? 3600;
+    this.healthCacheMs = options.healthCacheMs ?? 5_000;
   }
 
   setDatabase(value: boolean): void {
@@ -117,20 +123,34 @@ export class WorkerReadinessState {
     return at === null ? null : Math.max(0, Math.round((this.now() - at) / 1000));
   }
 
-  async report(queueFactory: QueueFactory | null): Promise<WorkerReadinessReport> {
-    const queueHealth: QueueHealth = queueFactory?.getHealth
-      ? await queueFactory.getHealth().catch(() => ({
+  /**
+   * Queue/Redis health is cached for a few seconds: probes run every few
+   * seconds per replica and each uncached report pings Redis (B-38).
+   */
+  private async queueHealth(queueFactory: QueueFactory | null): Promise<QueueHealth> {
+    if (!queueFactory?.getHealth) {
+      return { redis: 'not_configured', configuredWorkers: 0, runningWorkers: 0, queues: [] };
+    }
+    const age = this.now() - this.cachedQueueHealthAt;
+    if (this.cachedQueueHealth && age >= 0 && age < this.healthCacheMs) {
+      return this.cachedQueueHealth;
+    }
+    const health = await queueFactory.getHealth().catch(
+      () =>
+        ({
           redis: 'fail' as const,
           configuredWorkers: 0,
           runningWorkers: 0,
           queues: [],
-        }))
-      : {
-          redis: 'not_configured' as const,
-          configuredWorkers: 0,
-          runningWorkers: 0,
-          queues: [],
-        };
+        }) satisfies QueueHealth,
+    );
+    this.cachedQueueHealth = health;
+    this.cachedQueueHealthAt = this.now();
+    return health;
+  }
+
+  async report(queueFactory: QueueFactory | null): Promise<WorkerReadinessReport> {
+    const queueHealth = await this.queueHealth(queueFactory);
 
     const relayAge = this.ageSeconds(this.lastRelayTickAt);
     const schedulerAge = this.ageSeconds(this.lastSchedulerTickAt);
@@ -193,6 +213,45 @@ export interface WorkerHealthServerOptions {
   metricsToken?: string | undefined;
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '::1', '[::1]']);
+
+export function isLoopbackHost(host: string): boolean {
+  return LOOPBACK_HOSTS.has(host) || host.startsWith('127.');
+}
+
+export interface WorkerHealthBindingOptions {
+  /** Configured bind address (`WORKER_HEALTH_HOST`); defaults to 0.0.0.0. */
+  host: string | undefined;
+  /** Configured scrape token (`WORKER_METRICS_TOKEN`); blank means unset. */
+  metricsToken: string | undefined;
+  productionLike: boolean;
+}
+
+export interface WorkerHealthBinding {
+  host: string;
+  metricsToken?: string | undefined;
+}
+
+/**
+ * Resolve the health-server bind address, failing closed when a production-like
+ * worker would expose an unauthenticated `/metrics` on a public interface. The
+ * old behaviour only logged a warning, so an unset `WORKER_METRICS_TOKEN`
+ * published queue/DLQ/outbox counters on all interfaces (B-28). A configured
+ * token keeps the historical `0.0.0.0` default; without one the listener may
+ * only bind loopback.
+ */
+export function resolveWorkerHealthBinding(
+  options: WorkerHealthBindingOptions,
+): WorkerHealthBinding {
+  const host = options.host?.trim() || '0.0.0.0';
+  const token = options.metricsToken?.trim();
+  if (token) return { host, metricsToken: token };
+  if (options.productionLike && !isLoopbackHost(host)) {
+    throw new Error('worker_metrics_token_required');
+  }
+  return { host };
+}
+
 export async function startWorkerHealthServer(
   state: WorkerReadinessState,
   queueFactory: () => QueueFactory | null,
@@ -214,13 +273,15 @@ export async function startWorkerHealthServer(
         return;
       }
       if (request.url === '/metrics') {
-        if (options.metricsToken) {
-          const auth = request.headers.authorization ?? '';
-          if (auth !== `Bearer ${options.metricsToken}`) {
-            response.writeHead(401, { 'content-type': 'application/json' });
-            response.end(JSON.stringify({ error: 'unauthorized' }));
-            return;
-          }
+        // Same constant-time helper (and header set) as the API /metrics route
+        // instead of a second, plain-string comparison (B-28/B-29).
+        if (
+          options.metricsToken &&
+          !isMetricsRequestAuthorized(request.headers, options.metricsToken)
+        ) {
+          response.writeHead(401, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ error: 'unauthorized' }));
+          return;
         }
         const local = workerMetrics.toPrometheus();
         response.writeHead(200, { 'content-type': 'text/plain; version=0.0.4' });

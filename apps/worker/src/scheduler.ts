@@ -75,7 +75,7 @@ export function startMaintenanceScheduler(
     workerMetrics.increment('maintenance_task_failed_total');
   };
 
-  const enqueueTask = async (task: MaintenanceTask): Promise<void> => {
+  const enqueueTask = async (task: MaintenanceTask): Promise<boolean> => {
     const interval = intervals[task];
     const window = Math.floor(now() / interval);
     const queue = queueFactory.getQueue('generic');
@@ -83,11 +83,11 @@ export function startMaintenanceScheduler(
     const attempts = task === 'deliver_pending_webhooks' ? 3 : 5;
     const jobId = maintenanceJobId(task, window, 0);
     const added = await queue.add(payload, { jobId, attempts });
-    if (added.accepted) return;
+    if (added.accepted) return true;
 
-    const baseState = await queue.getJobState?.(jobId);
+    const baseState = added.state ?? (await queue.getJobState?.(jobId))?.state;
     // Completed/waiting/active/delayed windows are already owned by someone.
-    if (baseState?.state !== 'failed') return;
+    if (baseState !== 'failed') return true;
     reportFailure(jobId);
 
     // Walk the deterministic retry generations: the first absent id is the
@@ -100,10 +100,14 @@ export function startMaintenanceScheduler(
         const retried = await queue.add(payload, { jobId: retryJobId, attempts });
         if (retried.accepted) {
           logger.warn({ task, window, jobId: retryJobId }, 'maintenance_window_retried');
+        } else if (retried.state === 'failed') {
+          reportFailure(retryJobId);
         }
-        return;
+        // The window already failed at least once, so this tick is not a
+        // successful maintenance tick even though a retry is enqueued (B-38).
+        return false;
       }
-      if (state.state !== 'failed') return;
+      if (state.state !== 'failed') return false;
       reportFailure(retryJobId);
       if (generation === MAINTENANCE_RETRY_LIMIT && !reportedExhausted.has(jobId)) {
         reportedExhausted.add(jobId);
@@ -113,6 +117,7 @@ export function startMaintenanceScheduler(
         );
       }
     }
+    return false;
   };
 
   const runNow = async (): Promise<void> => {
@@ -123,10 +128,13 @@ export function startMaintenanceScheduler(
       const tasks = (Object.keys(intervals) as MaintenanceTask[]).filter(
         (task) => task !== 'reconcile_payments' || options.paymentProviderConfigured === true,
       );
-      await Promise.all(
+      // A tick is only successful when every task enqueued its window *and*
+      // none of those windows was found failed; readiness uses this heartbeat
+      // so a dead maintenance pipeline stops reporting Ready (B-38).
+      const results = await Promise.all(
         tasks.map(async (task) => {
           try {
-            await enqueueTask(task);
+            return await enqueueTask(task);
           } catch (error) {
             workerMetrics.increment('maintenance_enqueue_failures_total');
             logger.error(
@@ -140,7 +148,7 @@ export function startMaintenanceScheduler(
           }
         }),
       );
-      ok = true;
+      ok = results.every((taskOk) => taskOk);
     } catch (error) {
       logger.error(
         { error: error instanceof Error ? error.message : String(error) },

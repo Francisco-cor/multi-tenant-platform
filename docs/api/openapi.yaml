@@ -2912,7 +2912,9 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ApiKeyScope' }
         expiresAt: { type: [integer, 'null'] }
-        lastUsedAt: { type: [integer, 'null'] }
+        lastUsedAt:
+          type: [integer, 'null']
+          description: Epoch milliseconds of the last successful use. Approximate by design (refreshed at most once per minute); it is an operator convenience, not an audit record. The audit trail is `audit_log`.
         createdAt: { type: integer }
     ApiKeySecretResponse:
       type: object

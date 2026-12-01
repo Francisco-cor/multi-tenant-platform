@@ -16,6 +16,13 @@ describe('F-11 health and metrics hardening', () => {
       headers: { authorization: 'Bearer metrics-token-for-tests' },
     });
     expect(allowed.statusCode).toBe(200);
+    // The shared helper accepts either header on both API and worker (B-29).
+    const headerAllowed = await app.inject({
+      method: 'GET',
+      url: '/metrics',
+      headers: { 'x-metrics-token': 'metrics-token-for-tests' },
+    });
+    expect(headerAllowed.statusCode).toBe(200);
     await app.close();
   });
 

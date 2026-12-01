@@ -107,8 +107,10 @@ describe('Prometheus exposition', () => {
 
   it('gates the metrics endpoint behind a bearer token', () => {
     const token = 'metrics-token-0123456789';
-    expect(metricsAuthTokenFromEnv({ METRICS_AUTH_TOKEN: token })).toBe(token);
-    expect(metricsAuthTokenFromEnv({ METRICS_AUTH_TOKEN: 'short' })).toBeUndefined();
+    expect(metricsAuthTokenFromEnv({ METRICS_TOKEN: token })).toBe(token);
+    expect(metricsAuthTokenFromEnv({ METRICS_TOKEN: 'short' })).toBeUndefined();
+    // The retired name must not authenticate anything (B-29).
+    expect(metricsAuthTokenFromEnv({ METRICS_AUTH_TOKEN: token })).toBeUndefined();
     expect(isMetricsRequestAuthorized({ authorization: `Bearer ${token}` }, token)).toBe(true);
     expect(isMetricsRequestAuthorized({ 'x-metrics-token': token }, token)).toBe(true);
     expect(isMetricsRequestAuthorized({ authorization: 'Bearer nope' }, token)).toBe(false);

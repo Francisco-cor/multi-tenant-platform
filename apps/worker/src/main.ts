@@ -12,8 +12,10 @@ import { OutboxRelay } from './relay/outboxRelay.js';
 import { startMaintenanceScheduler, type MaintenanceScheduler } from './scheduler.js';
 import { workerGlobalTransaction } from './tenant-db.js';
 import {
+  resolveWorkerHealthBinding,
   startWorkerHealthServer,
   WorkerReadinessState,
+  type WorkerHealthBinding,
   type WorkerHealthServer,
 } from './readiness.js';
 import { workerMetrics } from './worker-metrics.js';
@@ -216,18 +218,33 @@ async function bootstrap(): Promise<void> {
 }
 
 const healthPort = Number(process.env.WORKER_HEALTH_PORT ?? 4010);
-const metricsToken = process.env.WORKER_METRICS_TOKEN;
-if (process.env.NODE_ENV === 'production' && !metricsToken) {
-  logger.warn(
-    { endpoint: '/metrics' },
-    'worker_metrics_unauthenticated: set WORKER_METRICS_TOKEN or keep the health port private',
-  );
+
+/** Fail closed: never publish an unauthenticated /metrics on a public interface. */
+function resolveHealthBindingOrExit(): WorkerHealthBinding {
+  try {
+    return resolveWorkerHealthBinding({
+      host: process.env.WORKER_HEALTH_HOST,
+      metricsToken: process.env.WORKER_METRICS_TOKEN,
+      productionLike: isProductionLike(process.env.SECURITY_PROFILE ?? process.env.NODE_ENV),
+    });
+  } catch (error) {
+    logger.error(
+      {
+        endpoint: '/metrics',
+        error: error instanceof Error ? error.message : String(error),
+      },
+      'worker_metrics_endpoint_unsafe: set WORKER_METRICS_TOKEN or bind loopback',
+    );
+    process.exit(1);
+  }
 }
+
+const healthBinding = resolveHealthBindingOrExit();
 if (Number.isInteger(healthPort) && healthPort > 0 && healthPort <= 65535) {
   healthServer = await startWorkerHealthServer(readiness, () => queueFactory, {
-    host: process.env.WORKER_HEALTH_HOST ?? '0.0.0.0',
+    host: healthBinding.host,
     port: healthPort,
-    ...(metricsToken ? { metricsToken } : {}),
+    ...(healthBinding.metricsToken ? { metricsToken: healthBinding.metricsToken } : {}),
   });
 }
 

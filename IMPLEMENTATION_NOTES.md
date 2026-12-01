@@ -199,3 +199,85 @@ root-script edit; the config exits 0 today because there are no
 `lib/**/*.integration.test.ts` files yet. Verified with
 `pnpm --filter @platform/web test:integration` and the root
 `pnpm test:integration`.
+
+## Worker/outbox reliability (B-05, B-08, B-12, B-17, B-22, B-28, B-29, B-38, B-40)
+
+**B-05 — failed jobs are re-queued, not dead-lettered by the relay.** The
+relay now distinguishes "the id is owned" from "the job will run": waiting,
+active, delayed and completed count as published; failed is re-queued in place
+with `Job.retry('failed', { resetAttemptsMade: true })` (one atomic Redis
+script, no remove/add race between relay replicas). Re-queueing rather than
+dead-lettering preserves the work, and if the fresh attempt budget is exhausted
+again the job processor's normal final-failure path writes a `dlq_jobs` row and
+records the failure metric, so the failure is visible even though the outbox
+row is already `done`. A failed job that cannot be re-queued, or a state that
+cannot be read, is a publish failure: the outbox event stays pending and
+follows the existing attempts/dead-letter policy instead of being marked done.
+`QueueAddResult.state` is optional so third-party queue adapters that cannot
+report state keep the pre-fix duplicate semantics.
+
+**B-08 — the stuck-handler grace is 5 s.** A handler that has not settled
+5 s after its deadline aborts the processor with `JobHandlerStuckError`; the
+queue wrapper defers the redelivery exactly like a timeout. The `processed_jobs`
+lease is deliberately **not** released, because the hung promise may still
+commit side effects; it expires with the normal 5-minute lease. Handlers must
+therefore stay idempotent (they already are, via `processed_jobs` and the
+outbox dedupe). `JOB_HANDLER_STUCK_GRACE_MS` is a code constant rather than an
+env var: it is a correctness bound, not a deployment tuning knob.
+
+**B-12 — `lastUsedAt` is approximate by one 60 s window.** The write is a
+single conditional `UPDATE` evaluated by the database, so concurrent replicas
+cannot each queue one. The first use is always recorded; the API schema now
+documents the approximation and that `audit_log`, not this column, is the audit
+record. The in-memory adapter applies the same window so both adapters keep the
+same contract.
+
+**B-17 — cross-tenant prefix collisions retry the transaction.** The RLS-scoped
+pre-check is kept (it catches same-tenant collisions cheaply), but a collision
+against the global `api_key_prefix_unique` index is detected through Drizzle's
+wrapped error and retried with fresh candidates; a failed INSERT aborts the
+Postgres transaction, so the retry has to be transaction-wide. `rotate` gets
+the same treatment. `PersistentApiKeyStore` accepts an injectable candidate
+generator purely so the integration test can force the collision; production
+construction still defaults to the CSPRNG.
+
+**B-22 — request ids.** `genReqId` now uses `sanitizeRequestId`: a client id
+matching `^[A-Za-z0-9._:-]{1,128}$` is kept, anything else becomes a server
+UUID. This only changes the `request.id` used by audit/log/response; the
+correlation context already sanitised its own copy.
+
+**B-28 / B-29 — one metrics token path.** There is one env source,
+`METRICS_TOKEN` (the name the config schema requires), and one constant-time
+helper, `isMetricsRequestAuthorized`. The worker keeps reading
+`WORKER_METRICS_TOKEN` for its own listener because that variable is outside
+the worker schema; deploy both to the same value. Both `/metrics` endpoints now
+accept `Authorization: Bearer` or `x-metrics-token` (the header set was already
+part of the shared helper). `METRICS_AUTH_TOKEN` is gone and is asserted not to
+authenticate. A production-like worker that would bind a non-loopback
+`WORKER_HEALTH_HOST` without a token now exits instead of warning; loopback
+binds and local development are unchanged.
+
+**B-38 — scheduler readiness.** A scheduler tick is unsuccessful when any
+maintenance window is observed in `failed` state (the base job or a retry
+generation), so the scheduler heartbeat stops refreshing when maintenance jobs
+keep dying rather than when enqueueing fails. Readiness still needs
+`schedulerStaleMs` (120 s) without a successful tick, which absorbs a single
+failed window but not the B-01 pattern where every task fails. The queue/Redis
+health probe is cached for 5 s so k8s probes stop paying a Redis ping per
+scrape. The finding's optional "failed-job counter per task" was not added:
+the window state is the same information without another Redis scan, and the
+conjunction over the tasks (including the long-window `gc_files` and
+`redrive_dead_letter`) is what detects the all-tasks-failing case.
+
+**B-40 — redrive is bounded by the DLQ replay count.** The redrive selects
+only events whose pending `dlq_jobs` row has `replay_count <
+OUTBOX_REDRIVE_MAX_REPLAYS` (default 3, overridable per call) and truncates the
+accumulated `redrive:` marker to 500 characters. The join uses the event id
+both DLQ writers store in the payload; the alternative — computing the
+deterministic job id in SQL — would copy the hash algorithm a third time, and
+matching in application code would let exhausted events starve the ordered
+batch. Consequence: a `dead_letter` event with no pending DLQ row (for example
+one whose row was discarded) is no longer redriven by the maintenance task; the
+operator replay route is per DLQ row anyway. To give an event a new budget,
+reset its row's `replay_count` (or call the function with a larger
+`maxReplays`).

@@ -16,6 +16,14 @@ export const OUTBOX_DEAD_LETTER_MIN_ATTEMPTS = 5;
 export const OUTBOX_DEAD_LETTER_MAX_ATTEMPTS = 25;
 /** Rows published per transaction. Small enough to keep the row lock bounded. */
 export const OUTBOX_CHUNK_SIZE = 10;
+/**
+ * Redrive generations allowed per dead-letter event. Each redrive resets the
+ * attempt budget, so without a cap an operator loop (or the hourly maintenance
+ * task) turns a poison event into permanent retry traffic (B-40).
+ */
+export const OUTBOX_REDRIVE_MAX_REPLAYS = 3;
+/** `last_error` grows on every redrive; keep the marker bounded (B-40). */
+export const OUTBOX_REDRIVE_LAST_ERROR_MAX_LENGTH = 500;
 
 export interface OutboxRelayOptions {
   batchSize?: number | undefined;
@@ -172,10 +180,26 @@ async function publishChunk(
 
         const added = await queue.add(payload, { jobId });
         if (!added.accepted) {
-          // Another relay/enqueue already owns this job id. Treat it as published
-          // (the work exists) instead of retrying forever; count duplicates
-          // separately so a redeploy is not reported as a publish failure (F11).
-          workerMetrics.increment('outbox_publish_duplicates_total');
+          if (added.state === 'failed') {
+            // "Already enqueued" is not "will be executed": a job that exhausted
+            // its attempts is terminal and keeps the id for 24 h. Re-queue it
+            // (fresh attempt budget) instead of marking the event done, which
+            // silently lost the work with no DLQ row and no metric (B-05).
+            const requeued = (await queue.retryFailed?.(jobId)) ?? false;
+            if (!requeued) {
+              // The adapter could not move the failed job; fall through to the
+              // retry/dead-letter path instead of claiming the event is done.
+              throw new Error(`outbox_job_failed:${jobId}`);
+            }
+            workerMetrics.increment('outbox_failed_job_requeued_total');
+          } else if (added.state === 'unknown') {
+            // State could not be read: fail closed and let the event retry.
+            throw new Error(`outbox_job_state_unknown:${jobId}`);
+          } else {
+            // waiting/active/delayed/completed: the work is owned or already
+            // done, so count the duplicate without re-running a completed job.
+            workerMetrics.increment('outbox_publish_duplicates_total');
+          }
         }
         await tx.execute(sql`
           update outbox_events
@@ -272,6 +296,8 @@ export interface RedriveOptions {
   /** Restrict to one tenant (operator action). */
   tenantId?: string;
   now?: Date;
+  /** Redrive generations allowed per event (default {@link OUTBOX_REDRIVE_MAX_REPLAYS}). */
+  maxReplays?: number;
 }
 
 export interface RedriveResult {
@@ -283,12 +309,19 @@ export interface RedriveResult {
  * Operator/maintenance re-drive: flip `dead_letter` events back to `pending`,
  * reset attempts and mark the matching DLQ rows replayed. Audited through the
  * metrics package plus the per-row `last_error` marker.
+ *
+ * Each event is bounded by the replay count of its DLQ row: after
+ * {@link OUTBOX_REDRIVE_MAX_REPLAYS} generations it is no longer selected, so a
+ * poison event cannot loop forever. The join uses the event id stored in the
+ * DLQ payload, which both DLQ writers (`buildOutboxDlqPayload` and the job
+ * processor) always populate.
  */
 export async function redriveDeadLetterEvents(
   db: DatabaseHandle,
   options: RedriveOptions = {},
 ): Promise<RedriveResult> {
   const limit = Math.max(1, Math.min(options.limit ?? 100, 1000));
+  const maxReplays = Math.max(1, Math.trunc(options.maxReplays ?? OUTBOX_REDRIVE_MAX_REPLAYS));
   const now = options.now ?? new Date();
   const olderThan = options.olderThanMs ?? 0;
   const cutoffIso = new Date(now.getTime() - olderThan).toISOString();
@@ -305,16 +338,22 @@ export async function redriveDeadLetterEvents(
       set status = 'pending',
           attempts = 0,
           next_attempt_at = now(),
-          last_error = 'redrive:' || coalesce(last_error, ''),
+          last_error = left('redrive:' || coalesce(last_error, ''), ${OUTBOX_REDRIVE_LAST_ERROR_MAX_LENGTH}),
           updated_at = now()
       where id in (
-        select id from outbox_events
-        where status = 'dead_letter'
-          and created_at <= ${cutoffIso}::timestamptz
-          ${options.tenantId ? sql`and tenant_id = ${options.tenantId}::uuid` : sql``}
-        order by created_at
+        select e.id
+        from outbox_events e
+        join dlq_jobs d
+          on d.tenant_id = e.tenant_id
+         and d.status = 'pending'
+         and d.payload->>'eventId' = e.id::text
+        where e.status = 'dead_letter'
+          and d.replay_count < ${maxReplays}
+          and e.created_at <= ${cutoffIso}::timestamptz
+          ${options.tenantId ? sql`and e.tenant_id = ${options.tenantId}::uuid` : sql``}
+        order by e.created_at
         limit ${limit}
-        for update skip locked
+        for update of e skip locked
       )
       returning id, tenant_id, aggregate_type, aggregate_id, event_type
     `);

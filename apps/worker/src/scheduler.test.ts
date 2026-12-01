@@ -58,6 +58,33 @@ describe('maintenance scheduler', () => {
     expect(ticks).toEqual([false, true]);
   });
 
+  it('reports an unsuccessful tick when a maintenance window is found failed (B-38)', async () => {
+    const ticks: boolean[] = [];
+    const factory = new InMemoryQueueFactory();
+    const queue = factory.getQueue('generic') as InMemoryQueue;
+    const scheduler = startMaintenanceScheduler(factory, {
+      startImmediately: false,
+      now: fixedNow,
+      paymentProviderConfigured: false,
+      onTick: (ok) => ticks.push(ok),
+    });
+
+    await scheduler.runNow();
+    expect(ticks).toEqual([true]);
+
+    const gc = factory
+      .getJobs('generic')
+      .find((job) => job.payload.eventType === 'maintenance.gc_files');
+    expect(gc).toBeDefined();
+    expect(queue.markFailed(gc!.jobId)).toBe(true);
+
+    // Enqueueing the retry generation succeeds, but readiness must not treat
+    // this as a healthy maintenance tick.
+    await scheduler.runNow();
+    expect(ticks).toEqual([true, false]);
+    scheduler.stop();
+  });
+
   it('replaces a failed window with a fresh deterministic id and stops at the retry limit (F4)', async () => {
     const factory = new InMemoryQueueFactory();
     const queue = factory.getQueue('generic') as InMemoryQueue;

@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import { isJobInProgressError, isJobTimeoutError, queueConfig } from './processor.js';
+import {
+  isJobHandlerStuckError,
+  isJobInProgressError,
+  isJobTimeoutError,
+  queueConfig,
+} from './processor.js';
 
 export const QUEUES = ['files', 'inventory', 'orders', 'webhooks', 'emails', 'generic'] as const;
 export type QueueName = (typeof QUEUES)[number];
@@ -23,10 +28,16 @@ export interface QueueAddOptions {
   attempts?: number | undefined;
 }
 
-/** Result of an enqueue. `accepted: false` means BullMQ dropped a duplicate id. */
+/** Result of an enqueue. `accepted: false` means the id is already owned. */
 export interface QueueAddResult {
   jobId: string;
   accepted: boolean;
+  /**
+   * State of the job that already owns the id when `accepted` is false. A
+   * `failed` job will never run again on its own, so callers must not treat the
+   * dedupe as "published" (B-05). Adapters without state support omit it.
+   */
+  state?: QueueJobState | undefined;
 }
 
 /** State of an existing job, used by the maintenance scheduler to replace failures. */
@@ -41,6 +52,12 @@ export interface QueueAdapter {
   add(payload: JobPayload, opts?: QueueAddOptions): Promise<QueueAddResult>;
   /** Remove a job in any state. Returns false when it does not exist. */
   remove(jobId: string): Promise<boolean>;
+  /**
+   * Move a `failed` job back to `waiting` under the same id (fresh attempt
+   * budget). Returns true when the job is queued after the call; false when it
+   * is gone or cannot be retried. Adapters without state support may omit it.
+   */
+  retryFailed?(jobId: string): Promise<boolean>;
   /** Inspect a job; adapters without state support may omit this. */
   getJobState?(jobId: string): Promise<QueueJobSnapshot | null>;
   close(): Promise<void>;
@@ -113,12 +130,23 @@ export class InMemoryQueue implements QueueAdapter {
     const jobId =
       opts?.jobId ??
       deterministicJobId(payload.tenantId, payload.aggregateId, payload.eventType, payload.eventId);
-    // Dedupe by jobId deterministically: if already seen, skip (idempotent publish)
-    if (this.seen.has(jobId)) return { jobId, accepted: false };
+    // Dedupe by jobId deterministically, but report the existing state: a
+    // failed job does not own its id for delivery purposes (B-05).
+    const existing = this.jobs.find((job) => job.jobId === jobId);
+    if (existing) return { jobId, accepted: false, state: existing.state };
     this.seen.add(jobId);
     const storedOpts: QueueAddOptions | undefined = opts ? { ...opts } : undefined;
     this.jobs.push({ payload, opts: storedOpts, jobId, state: 'waiting' });
     return { jobId, accepted: true };
+  }
+
+  async retryFailed(jobId: string): Promise<boolean> {
+    const job = this.jobs.find((candidate) => candidate.jobId === jobId);
+    if (!job) return false;
+    // Already waiting/active/delayed/completed: another producer owns it.
+    if (job.state !== 'failed') return true;
+    job.state = 'waiting';
+    return true;
   }
 
   async remove(jobId: string): Promise<boolean> {
@@ -239,7 +267,13 @@ export async function createBullMqFactory(redisUrl: string): Promise<QueueFactor
               payload.eventId,
             );
           const existing = await q.getJob(jobId).catch(() => undefined);
-          if (existing) return { jobId, accepted: false };
+          if (existing) {
+            // Report the state so the caller can tell "queued" from "will never
+            // run again": a failed job keeps its id for 24 h but is terminal,
+            // and treating it as published silently loses the work (B-05).
+            const state = await existing.getState().catch(() => 'unknown');
+            return { jobId, accepted: false, state: normalizeQueueState(state) };
+          }
           const addOpts: Record<string, unknown> = {
             jobId,
             attempts: opts?.attempts ?? config.attempts,
@@ -269,6 +303,24 @@ export async function createBullMqFactory(redisUrl: string): Promise<QueueFactor
             return { state: normalizeQueueState(await job.getState()) };
           } catch {
             return null;
+          }
+        },
+        async retryFailed(jobId: string): Promise<boolean> {
+          try {
+            const job = await q.getJob(jobId);
+            if (!job) return false;
+            // Another relay may have re-queued it between the failed add and
+            // this call; any live/terminal state means no retry is needed.
+            const state = await job.getState();
+            if (state !== 'failed') return true;
+            // Atomic in Redis and keeps the original payload, unlike a
+            // remove+add race between relay replicas. A fresh attempt budget is
+            // safe because the outbox event is still pending: idempotent
+            // handlers dedupe through processed_jobs.
+            await job.retry('failed', { resetAttemptsMade: true });
+            return true;
+          } catch {
+            return false;
           }
         },
         async close(): Promise<void> {
@@ -306,13 +358,18 @@ export async function createBullMqFactory(redisUrl: string): Promise<QueueFactor
                   maxAttempts: Math.max(1, Number(job.opts.attempts ?? 1)),
                 });
               } catch (error) {
-                // Timeouts are retried on a delay, not immediately and not with
-                // the previous attempt still running (P1-5). A concurrent
-                // duplicate is also just deferred (P2-5).
-                if (isJobTimeoutError(error) || isJobInProgressError(error)) {
-                  const delay = isJobTimeoutError(error)
-                    ? JOB_TIMEOUT_REDELIVERY_MS
-                    : JOB_IN_PROGRESS_REDELIVERY_MS;
+                // Timeouts and handlers that ignored the abort are retried on a
+                // delay, not immediately and not with the previous attempt still
+                // (possibly) running (P1-5, B-08). A concurrent duplicate is
+                // also just deferred (P2-5).
+                if (
+                  isJobTimeoutError(error) ||
+                  isJobHandlerStuckError(error) ||
+                  isJobInProgressError(error)
+                ) {
+                  const delay = isJobInProgressError(error)
+                    ? JOB_IN_PROGRESS_REDELIVERY_MS
+                    : JOB_TIMEOUT_REDELIVERY_MS;
                   const token = job.token as string | undefined;
                   if (token) {
                     await job.moveToDelayed(Date.now() + delay, token);
