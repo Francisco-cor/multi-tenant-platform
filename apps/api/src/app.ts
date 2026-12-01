@@ -1225,10 +1225,11 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   const enforceCsrf = (request: FastifyRequest): void => {
     if (CSRF_EXEMPT_METHODS.has(request.method)) return;
     const cookies = parseCookieHeader(request.headers.cookie);
+    // No session cookie means no ambient browser authority to protect: API
+    // keys and Bearer tokens are explicit Authorization-style credentials and
+    // are never attached automatically by the browser. If a session cookie is
+    // present it is always CSRF-checked, even when a Bearer header is also set.
     if (!cookies[SESSION_COOKIE]) return;
-    // A plain session cookie is always CSRF-checked, even if a Bearer header
-    // is also present. API keys are a separate M2M credential with no cookie.
-    if (requestApiKey(request) && !cookies[SESSION_COOKIE]) return;
 
     const origin = request.headers.origin;
     const secFetchSite = request.headers['sec-fetch-site'];
