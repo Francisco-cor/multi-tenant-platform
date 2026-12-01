@@ -89,4 +89,30 @@ describe('worker readiness', () => {
     expect(report.checks.outboxPending).toBe(3);
     expect(report.checks.dlqSize).toBe(2);
   });
+
+  it('caches the Redis health probe between scrapes (B-38)', async () => {
+    let clock = 1_000_000;
+    let calls = 0;
+    const factory = healthyFactory();
+    Object.assign(factory, {
+      getHealth: async (): Promise<QueueHealth> => {
+        calls += 1;
+        return {
+          redis: 'ok',
+          configuredWorkers: 6,
+          runningWorkers: 6,
+          queues: ['files', 'inventory', 'orders', 'webhooks', 'emails', 'generic'],
+        };
+      },
+    });
+    const state = readyState(() => clock);
+
+    await state.report(factory);
+    await state.report(factory);
+    expect(calls).toBe(1);
+
+    clock += 6_000;
+    await state.report(factory);
+    expect(calls).toBe(2);
+  });
 });
