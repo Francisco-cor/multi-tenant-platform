@@ -84,8 +84,11 @@ Los runbooks y escenarios de fallo pueden seguir en español; al crear o cambiar
 
 ## Escenarios de fallo
 
-[`failure-scenarios/`](./failure-scenarios/) contiene hipótesis, inyección, señal esperada y recuperación. Algunos son procedimientos reproducibles, no evidencia reciente. Destacados:
+[`failure-scenarios/`](./failure-scenarios/) contiene hipótesis, inyección, señal esperada y recuperación. Algunos son procedimientos reproducibles, no evidencia reciente. Todos:
 
+- [`failure-scenarios/cache-rate-limit.md`](./failure-scenarios/cache-rate-limit.md)
+- [`failure-scenarios/cache-stale.md`](./failure-scenarios/cache-stale.md)
+- [`failure-scenarios/hot-tenant.md`](./failure-scenarios/hot-tenant.md)
 - [`failure-scenarios/inventory-concurrency.md`](./failure-scenarios/inventory-concurrency.md)
 - [`failure-scenarios/payment-saga.md`](./failure-scenarios/payment-saga.md)
 - [`failure-scenarios/outbox-dedupe.md`](./failure-scenarios/outbox-dedupe.md)
@@ -94,9 +97,11 @@ Los runbooks y escenarios de fallo pueden seguir en español; al crear o cambiar
 - [`failure-scenarios/db-slow.md`](./failure-scenarios/db-slow.md)
 - [`failure-scenarios/s3-unavailable.md`](./failure-scenarios/s3-unavailable.md)
 - [`failure-scenarios/webhook-out-of-order.md`](./failure-scenarios/webhook-out-of-order.md)
+- [`failure-scenarios/webhooks.md`](./failure-scenarios/webhooks.md)
 - [`failure-scenarios/deploy-half.md`](./failure-scenarios/deploy-half.md)
 - [`failure-scenarios/migration-blocking.md`](./failure-scenarios/migration-blocking.md)
 - [`failure-scenarios/database-restore-drill.md`](./failure-scenarios/database-restore-drill.md)
+- [`failure-scenarios/observability-trace.md`](./failure-scenarios/observability-trace.md)
 
 ## Seguridad y privacidad
 
