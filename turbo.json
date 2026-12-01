@@ -74,6 +74,7 @@
         "RUN_WORKER_INTEGRATION",
         "RUN_API_INTEGRATION",
         "RUN_S3_INTEGRATION",
+        "RUN_WEB_INTEGRATION",
         "S3_PROVIDER"
       ]
     },
