@@ -3215,9 +3215,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.post('/v1/api-keys', { bodyLimit: SMALL_BODY_LIMIT }, async (request, reply) => {
     const context = await requireTenantContext(request);
     requireHumanAuth(context);
-    requirePermission(context, 'webhooks:manage');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'api_keys:manage');
     const body = parseOrThrow(ApiKeyCreateSchema, request.body);
     const auditFields = {
       action: 'api_key.created' as const,
@@ -3256,7 +3254,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.get('/v1/api-keys', async (request) => {
     const context = await requireTenantContext(request);
     requireHumanAuth(context);
-    requirePermission(context, 'webhooks:read');
+    requirePermission(context, 'api_keys:read');
     const query = parseOrThrow(
       z
         .object({
@@ -3291,9 +3289,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.delete('/v1/api-keys/:id', async (request) => {
     const context = await requireTenantContext(request);
     requireHumanAuth(context);
-    requirePermission(context, 'webhooks:manage');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'api_keys:manage');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'ApiKey id required');
     const auditFields = {
@@ -3324,9 +3320,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.post('/v1/api-keys/:id/rotate', { bodyLimit: SMALL_BODY_LIMIT }, async (request, reply) => {
     const context = await requireTenantContext(request);
     requireHumanAuth(context);
-    requirePermission(context, 'webhooks:manage');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'api_keys:manage');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'ApiKey id required');
     const auditFields = {
@@ -3804,12 +3798,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.get('/v1/files/:id/download', async (request) => handlePresignedDownload(request));
   app.get('/v1/files/:id/presigned-download', async (request) => handlePresignedDownload(request));
 
-  // --- DLQ admin (tenant-scoped, requires owner/admin + audit:read) ---
+  // --- DLQ admin (tenant-scoped, requires dlq:read/dlq:manage) ---
   app.get('/v1/dlq', async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'audit:read');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'dlq:read');
     const query = parseOrThrow(
       z.object({ limit: z.coerce.number().int().min(1).max(100).default(25) }),
       request.query,
@@ -3823,9 +3815,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.get('/v1/admin/dlq', async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'audit:read');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'dlq:read');
     const query = parseOrThrow(
       z.object({ limit: z.coerce.number().int().min(1).max(100).default(25) }),
       request.query,
@@ -3839,9 +3829,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   async function handleDlqReplay(request: FastifyRequest): Promise<unknown> {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'audit:read');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'dlq:manage');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'DLQ id required');
     try {
@@ -3873,9 +3861,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.post('/v1/dlq/:id/discard', async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'audit:read');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'dlq:manage');
     const params = request.params as { id?: string };
     if (!params.id) throw new RequestProblem(400, 'BAD_REQUEST', 'DLQ id required');
     const rec = await dlqStore.get(
@@ -3909,7 +3895,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   // --- Feature flags + kill switches (Fase 14) tenant-scoped ---
   app.get('/v1/flags', async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'organization:read');
+    requirePermission(context, 'flags:read');
     const flags = await featureFlagStore.list(context);
     return {
       data: flags.map((f) => ({
@@ -3923,7 +3909,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.get('/v1/flags/:flag', async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'organization:read');
+    requirePermission(context, 'flags:read');
     const params = request.params as { flag?: string };
     if (!params.flag) throw new RequestProblem(400, 'BAD_REQUEST', 'Flag name required');
     if (!/^[a-z0-9_]{3,64}$/.test(params.flag))
@@ -3935,9 +3921,7 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   app.put('/v1/flags/:flag', { bodyLimit: SMALL_BODY_LIMIT }, async (request) => {
     const context = await requireTenantContext(request);
-    requirePermission(context, 'audit:read');
-    if (!['owner', 'admin'].includes(context.membership.role))
-      throw new RequestProblem(403, 'FORBIDDEN', 'Requires owner or admin');
+    requirePermission(context, 'flags:manage');
     const params = request.params as { flag?: string };
     if (!params.flag) throw new RequestProblem(400, 'BAD_REQUEST', 'Flag name required');
     if (!/^[a-z0-9_]{3,64}$/.test(params.flag))
