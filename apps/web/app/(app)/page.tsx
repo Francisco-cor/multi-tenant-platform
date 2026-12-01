@@ -8,6 +8,8 @@ import { formatDate, formatMoney, shortId } from '@/lib/format';
 import type { MessageKey } from '@/lib/i18n';
 import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
+import { DASHBOARD_ORDERS_LIMIT } from '@/lib/orders';
+import { loadPageData, PAGE_DATA_FORBIDDEN } from '@/lib/page-data';
 import { hasPermission } from '@/lib/permissions';
 
 const SWITCH_ERROR_KEYS: Record<string, MessageKey> = {
@@ -29,13 +31,20 @@ export default async function DashboardPage({
   const principal = { permissions: context.permissions };
   const error = await firstParam(searchParams, 'error');
   const errorKey = error ? SWITCH_ERROR_KEYS[error] : undefined;
-  const branches = hasPermission(principal, 'branches:read')
-    ? await listBranches(token, host).catch(() => [])
-    : [];
-  const orders = hasPermission(principal, 'orders:read')
-    ? await listOrders(token, host).catch(() => [])
-    : [];
-  const recentOrders = orders.slice(0, 5);
+  const canReadBranches = hasPermission(principal, 'branches:read');
+  const canReadOrders = hasPermission(principal, 'orders:read');
+  const [branchesLoad, ordersLoad] = await Promise.all([
+    canReadBranches
+      ? loadPageData(listBranches(token, host))
+      : Promise.resolve(PAGE_DATA_FORBIDDEN),
+    canReadOrders
+      ? loadPageData(listOrders(token, host, { limit: DASHBOARD_ORDERS_LIMIT }))
+      : Promise.resolve(PAGE_DATA_FORBIDDEN),
+  ]);
+  const hasBranchAccess = branchesLoad.status === 'ok';
+  const hasOrderAccess = ordersLoad.status === 'ok';
+  const branches = hasBranchAccess ? branchesLoad.data : [];
+  const recentOrders = hasOrderAccess ? ordersLoad.data.items : [];
   const shownPermissions = context.permissions.slice(0, 12);
 
   return (
@@ -75,9 +84,9 @@ export default async function DashboardPage({
         </article>
         <article className="card">
           <p className="card-label">{t('dashboard.branches')}</p>
-          <p className="metric">{branches.length}</p>
+          <p className="metric">{hasBranchAccess ? branches.length : '—'}</p>
           <p className="muted small">
-            {hasPermission(principal, 'branches:read') ? (
+            {hasBranchAccess ? (
               <Link href="/branches">{t('dashboard.viewBranches')}</Link>
             ) : (
               t('dashboard.noBranchAccess')
@@ -86,10 +95,15 @@ export default async function DashboardPage({
         </article>
         <article className="card">
           <p className="card-label">{t('dashboard.orders')}</p>
-          <p className="metric">{orders.length}</p>
+          <p className="metric">{hasOrderAccess ? recentOrders.length : '—'}</p>
           <p className="muted small">
-            {hasPermission(principal, 'orders:read') ? (
-              <Link href="/orders">{t('dashboard.viewOrders')}</Link>
+            {hasOrderAccess ? (
+              <>
+                <Link href="/orders">{t('dashboard.viewOrders')}</Link>
+                {recentOrders.length > 0
+                  ? ` · ${t('dashboard.latestShown', { count: recentOrders.length })}`
+                  : null}
+              </>
             ) : (
               t('dashboard.noOrderAccess')
             )}
@@ -100,11 +114,9 @@ export default async function DashboardPage({
       <section className="section" aria-labelledby="pedidos-recientes">
         <div className="section-head">
           <h2 id="pedidos-recientes">{t('dashboard.recentTitle')}</h2>
-          {hasPermission(principal, 'orders:read') ? (
-            <Link href="/orders">{t('dashboard.all')}</Link>
-          ) : null}
+          {hasOrderAccess ? <Link href="/orders">{t('dashboard.all')}</Link> : null}
         </div>
-        {!hasPermission(principal, 'orders:read') ? (
+        {!hasOrderAccess ? (
           <EmptyState title={t('dashboard.noOrdersPermissionTitle')}>
             {t('dashboard.noOrdersPermissionBody', { permission: 'orders:read' })}
           </EmptyState>

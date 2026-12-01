@@ -12,10 +12,10 @@ import {
   updateTenantSettings,
 } from '@/lib/api';
 import { getPageContext } from '@/lib/context';
-import { orderIdempotencyKey } from '@/lib/idempotency';
+import { orderIdempotencyKey, orderIntentParams } from '@/lib/idempotency';
 import { hasPermission, type Permission } from '@/lib/permissions';
 
-function fail(path: string, error: unknown): never {
+function fail(path: string, error: unknown, params: Record<string, string> = {}): never {
   if (error instanceof ApiError) {
     const status = error.status;
     const code =
@@ -29,10 +29,11 @@ function fail(path: string, error: unknown): never {
               ? 'conflict'
               : status === 410
                 ? 'gone'
-                : status === 503
+                : status === 503 || status === 504
                   ? 'unavailable'
                   : 'failed';
-    redirect(`${path}?error=${code}`);
+    const query = new URLSearchParams({ error: code, ...params });
+    redirect(`${path}${path.includes('?') ? '&' : '?'}${query.toString()}`);
   }
   throw error;
 }
@@ -78,11 +79,14 @@ export async function createOrderAction(formData: FormData): Promise<never> {
   const amount = Number(formData.get('amount'));
   const amountCents = Math.round(amount * 100);
   const idempotencyNonce = String(formData.get('idempotencyKey') ?? '').trim();
+  const intent = orderIntentParams(idempotencyNonce);
+  const retryQuery = (code: string): string =>
+    new URLSearchParams({ error: code, ...intent }).toString();
 
   if (!branchId || !Number.isFinite(amount) || amountCents <= 0 || amountCents > 100_000_000) {
-    redirect('/orders?error=invalid_amount');
+    redirect(`/orders?${retryQuery('invalid_amount')}`);
   }
-  if (!/^[A-Z]{3}$/u.test(currency)) redirect('/orders?error=invalid_currency');
+  if (!/^[A-Z]{3}$/u.test(currency)) redirect(`/orders?${retryQuery('invalid_currency')}`);
 
   const idempotencyKey = orderIdempotencyKey({
     nonce: idempotencyNonce,
@@ -102,7 +106,8 @@ export async function createOrderAction(formData: FormData): Promise<never> {
       idempotencyKey,
     });
   } catch (error) {
-    fail('/orders', error);
+    // A committed-but-unanswered order must see the same intent on retry.
+    fail('/orders', error, intent);
   }
   revalidatePath('/orders');
   redirect('/orders?ok=order_created');

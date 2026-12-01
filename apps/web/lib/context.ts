@@ -19,6 +19,16 @@ export interface PageContext extends TenantRequest {
   context: TenantContext;
 }
 
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+/** Awaits a request without rejecting, so a sibling request can still be awaited. */
+function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
+  return promise.then(
+    (value) => ({ ok: true, value }),
+    (error: unknown) => ({ ok: false, error }),
+  );
+}
+
 /** Reads the tenant resolved by middleware; never trusts a client header. */
 export const getTenantRequest = cache(async (): Promise<TenantRequest> => {
   const requestHeaders = await headers();
@@ -44,23 +54,36 @@ export const getTenantRequest = cache(async (): Promise<TenantRequest> => {
  * - API 401 → login (expired token)
  * - API 404 (unknown tenant) → tenant 404
  * - API 403/409/410 → thrown to error.tsx with an actionable message
+ *
+ * Auth and context run concurrently. `/v1/context` resolves the tenant from the
+ * Host but rejects while the session's selected organization is another one, so
+ * an org switch keeps `selectTenant` before the retry rather than racing it.
  */
 export const getPageContext = cache(async (): Promise<PageContext> => {
   const { tenant, host } = await getTenantRequest();
   const token = await readSessionToken();
   if (!token) redirect('/login');
 
-  const me = await getAuthMe(token).catch((error: unknown) => {
-    if (error instanceof ApiError && error.status === 401) redirect('/login?error=session_expired');
-    throw error;
-  });
+  const meOutcome = settle(getAuthMe(token));
+  let contextOutcome = settle(getContext(token, host));
 
-  const membership = me.organizations.find((organization) => organization.slug === tenant.slug);
+  const me = await meOutcome;
+  if (!me.ok) {
+    if (me.error instanceof ApiError && me.error.status === 401) {
+      redirect('/login?error=session_expired');
+    }
+    throw me.error;
+  }
+
+  const membership = me.value.organizations.find(
+    (organization) => organization.slug === tenant.slug,
+  );
   if (!membership) {
     throw new ApiError(403, 'FORBIDDEN', 'No perteneces a esta organización.');
   }
 
-  if (me.selectedOrganizationId !== membership.id) {
+  const switching = me.value.selectedOrganizationId !== membership.id;
+  if (switching) {
     await selectTenant(token, tenant.slug, host).catch((error: unknown) => {
       if (error instanceof ApiError && error.status === 403) {
         throw new ApiError(403, 'FORBIDDEN', 'No puedes seleccionar esta organización.');
@@ -69,13 +92,24 @@ export const getPageContext = cache(async (): Promise<PageContext> => {
     });
   }
 
-  const context = await getContext(token, host).catch((error: unknown) => {
-    if (error instanceof ApiError) {
-      if (error.status === 401) redirect('/login?error=session_expired');
-      if (error.status === 404) notFound();
+  let settledContext = await contextOutcome;
+  // The concurrent context request can have run before the selection changed.
+  if (
+    switching &&
+    !settledContext.ok &&
+    settledContext.error instanceof ApiError &&
+    (settledContext.error.status === 403 || settledContext.error.status === 409)
+  ) {
+    contextOutcome = settle(getContext(token, host));
+    settledContext = await contextOutcome;
+  }
+  if (!settledContext.ok) {
+    if (settledContext.error instanceof ApiError) {
+      if (settledContext.error.status === 401) redirect('/login?error=session_expired');
+      if (settledContext.error.status === 404) notFound();
     }
-    throw error;
-  });
+    throw settledContext.error;
+  }
 
-  return { tenant, host, token, me, context };
+  return { tenant, host, token, me: me.value, context: settledContext.value };
 });

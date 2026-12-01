@@ -7,6 +7,7 @@ import { getPageContext } from '@/lib/context';
 import type { MessageKey } from '@/lib/i18n';
 import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
+import { loadPageData, PAGE_DATA_FORBIDDEN } from '@/lib/page-data';
 import { hasPermission } from '@/lib/permissions';
 import { inviteMemberAction, removeMemberAction } from '../actions';
 
@@ -34,7 +35,9 @@ export default async function MembersPage({
   const canRead = hasPermission(principal, 'members:read');
   const canInvite = hasPermission(principal, 'members:invite');
   const canRemove = hasPermission(principal, 'members:remove');
-  const members = canRead ? await listMembers(token, host).catch(() => []) : [];
+  const membersLoad = canRead ? await loadPageData(listMembers(token, host)) : PAGE_DATA_FORBIDDEN;
+  const members = membersLoad.status === 'ok' ? membersLoad.data : [];
+  const hasReadAccess = membersLoad.status === 'ok';
   const error = await firstParam(searchParams, 'error');
   const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
@@ -65,7 +68,7 @@ export default async function MembersPage({
         </Alert>
       ) : null}
 
-      {!canRead ? (
+      {!hasReadAccess ? (
         <EmptyState title={t('members.noAccessTitle')}>
           {t('members.noAccessBody', { permission: 'members:read' })}
         </EmptyState>

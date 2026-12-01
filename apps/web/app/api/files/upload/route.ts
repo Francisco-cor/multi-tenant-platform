@@ -1,6 +1,12 @@
 import { NextResponse } from 'next/server';
 import { ApiError, finalizeUpload, presignUpload } from '@/lib/api';
-import { maxUploadBytes } from '@/lib/config';
+import { maxUploadBodyBytes, maxUploadBytes } from '@/lib/config';
+import {
+  BodyTooLargeError,
+  exceedsDeclaredLimit,
+  MalformedBodyError,
+  readFormDataWithLimit,
+} from '@/lib/form-data';
 import { isSameOriginRequest, tenantUrl } from '@/lib/request';
 import { readSessionToken } from '@/lib/session';
 import { maxFileSizeLabel } from '@/lib/format';
@@ -11,6 +17,13 @@ async function redirect(query: string): Promise<NextResponse> {
   return NextResponse.redirect(await tenantUrl(`/files?${query}`), 303);
 }
 
+function payloadTooLarge(): NextResponse {
+  return NextResponse.json(
+    { error: { code: 'PAYLOAD_TOO_LARGE' } },
+    { status: 413, headers: { 'cache-control': 'no-store' } },
+  );
+}
+
 export async function POST(request: Request): Promise<NextResponse> {
   if (!isSameOriginRequest(request)) return redirect('error=csrf');
   const token = await readSessionToken();
@@ -18,7 +31,19 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (!token) return NextResponse.redirect(await tenantUrl('/login'), 303);
   if (!host) return redirect('error=tenant_required');
 
-  const form = await request.formData();
+  if (exceedsDeclaredLimit(request.headers.get('content-length'), maxUploadBodyBytes)) {
+    return payloadTooLarge();
+  }
+
+  let form: FormData;
+  try {
+    form = await readFormDataWithLimit(request, maxUploadBodyBytes);
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) return payloadTooLarge();
+    if (error instanceof MalformedBodyError) return redirect('error=malformed');
+    throw error;
+  }
+
   const file = form.get('file');
   if (!(file instanceof File) || file.size === 0) return redirect('error=file_required');
   if (file.size > maxUploadBytes) {

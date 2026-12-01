@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { apiBaseUrl, internalTenantSecret, tenantAllowlist, tenantBaseDomain } from '@/lib/config';
+import { MAX_PROXY_BODY_BYTES, UPSTREAM_TIMEOUT_MS } from '@/lib/api-limits';
 import { verifyTenantProof } from '@/lib/tenant-proof';
-import { apiTransport } from '@/lib/api-transport';
+import { apiTransport, UpstreamResponseTooLargeError } from '@/lib/api-transport';
 import { isSameOriginRequest } from '@/lib/request';
 import { readSessionToken } from '@/lib/session';
 import { parseTenantHost } from '@/lib/tenant';
@@ -15,9 +16,6 @@ const FORWARDED_REQUEST_HEADERS = [
   'x-request-id',
   'traceparent',
 ];
-
-const MAX_PROXY_BODY_BYTES = 12 * 1024 * 1024;
-const UPSTREAM_TIMEOUT_MS = 15_000;
 
 function isAllowedContentType(value: string): boolean {
   const [mime = ''] = value.split(';');
@@ -171,6 +169,24 @@ async function proxy(
     });
   } catch (error) {
     const elapsedMs = Date.now() - startedAt;
+    if (error instanceof UpstreamResponseTooLargeError) {
+      logUpstreamFailure({
+        requestId,
+        tenant: tenant.tenant.slug,
+        method,
+        path: `/${encodedPath}`,
+        elapsedMs,
+        status: 502,
+        errorCode: 'UPSTREAM_RESPONSE_TOO_LARGE',
+        errorName: error.name,
+      });
+      return errorResponse(
+        502,
+        'UPSTREAM_RESPONSE_TOO_LARGE',
+        'The API response is too large',
+        requestId,
+      );
+    }
     const errorCode = (error as NodeJS.ErrnoException).code;
     const timedOut = signal.aborted;
     const unavailable =

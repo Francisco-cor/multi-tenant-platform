@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isIdempotencyKey, orderIdempotencyKey } from './idempotency';
+import {
+  generateOrderNonce,
+  isIdempotencyKey,
+  orderIdempotencyKey,
+  orderIntentParams,
+  resolveOrderNonce,
+} from './idempotency';
 
 const nonce = 'd3f0c5a2e8b74f19a6c1d2e3f4051627';
 
@@ -37,5 +43,31 @@ describe('idempotency keys', () => {
     const base = { branchId: 'branch-1', amountCents: 1999, currency: 'USD' };
     expect(orderIdempotencyKey({ ...base, nonce: 'short' })).toBeNull();
     expect(orderIdempotencyKey({ ...base, nonce: '' })).toBeNull();
+  });
+
+  it('generates a nonce the API accepts', () => {
+    const generated = generateOrderNonce();
+    expect(isIdempotencyKey(generated)).toBe(true);
+    expect(generateOrderNonce()).not.toBe(generated);
+  });
+
+  it('reuses the intent that survives the error redirect', () => {
+    const params = orderIntentParams(nonce);
+    // The action redirects to /orders?error=...&intent=<nonce>; the page reads it back.
+    const afterRedirect = resolveOrderNonce(params.intent);
+    expect(afterRedirect).toBe(nonce);
+
+    const order = { branchId: 'branch-1', amountCents: 1999, currency: 'EUR' };
+    expect(orderIdempotencyKey({ ...order, nonce: afterRedirect })).toBe(
+      orderIdempotencyKey({ ...order, nonce }),
+    );
+  });
+
+  it('replaces a missing or tampered intent instead of putting it in the URL', () => {
+    expect(orderIntentParams(undefined)).toEqual({});
+    expect(orderIntentParams('short')).toEqual({});
+    const replacement = resolveOrderNonce('not a valid nonce');
+    expect(isIdempotencyKey(replacement)).toBe(true);
+    expect(replacement).not.toBe('not a valid nonce');
   });
 });
