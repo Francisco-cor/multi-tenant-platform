@@ -1,11 +1,69 @@
 /** Server-only configuration. Never import from a client component. */
 
 import { ALL_LOCALES, FALLBACK_LOCALE, isLocale, type Locale } from './i18n';
+import { isProductionLike, resolveSecurityProfile, type SecurityProfile } from './posture';
 
-export const tenantBaseDomain = (process.env.TENANT_BASE_DOMAIN ?? 'app.localhost')
-  .trim()
-  .toLowerCase()
-  .replace(/^\.+|\.+$/gu, '');
+export interface PostureEnv {
+  NODE_ENV?: string | undefined;
+  SECURITY_PROFILE?: string | undefined;
+  ALLOW_DEV_LOGIN?: string | undefined;
+  INTERNAL_TENANT_SECRET?: string | undefined;
+  SESSION_COOKIE_DOMAIN?: string | undefined;
+  TENANT_BASE_DOMAIN?: string | undefined;
+}
+
+export interface WebPosture {
+  profile: SecurityProfile;
+  /** True for staging and production; only explicit local profiles downgrade. */
+  isProduction: boolean;
+  tenantBaseDomain: string;
+  allowDevLogin: boolean;
+  sessionCookieDomain: string | undefined;
+  internalTenantSecret: string | undefined;
+}
+
+/** Accepted only by explicit local profiles; never used by a deployed one. */
+export const DEV_TENANT_PROOF_SECRET = 'local-development-tenant-proof';
+
+function normalizeTenantBaseDomain(value: string | undefined): string {
+  return (value ?? 'app.localhost')
+    .trim()
+    .toLowerCase()
+    .replace(/^\.+|\.+$/gu, '');
+}
+
+/**
+ * Pure resolution of the web tier's security posture from an environment map.
+ *
+ * Mirrors the API/worker rule (`SECURITY_PROFILE ?? NODE_ENV`, where only
+ * `development`/`test` downgrade). A deployed profile never falls back to the
+ * repository-published development proof secret: without
+ * `INTERNAL_TENANT_SECRET` it is `undefined`, middleware refuses to sign and the
+ * BFF answers `503 TENANT_PROOF_UNCONFIGURED`. This is deliberately not a
+ * module-load throw: `next build` runs with `NODE_ENV=production` and no
+ * secret, so throwing would break the build instead of refusing to sign at
+ * request time.
+ */
+export function resolvePosture(env: PostureEnv): WebPosture {
+  const profile = resolveSecurityProfile(env);
+  const isProduction = isProductionLike(profile);
+  const tenantBaseDomain = normalizeTenantBaseDomain(env.TENANT_BASE_DOMAIN);
+  const explicitDomain = env.SESSION_COOKIE_DOMAIN?.trim();
+  const secret = env.INTERNAL_TENANT_SECRET?.trim();
+  return {
+    profile,
+    isProduction,
+    tenantBaseDomain,
+    allowDevLogin: !isProduction && env.ALLOW_DEV_LOGIN === '1',
+    // Deployed: host-only cookie unless the deployment opts into a domain.
+    sessionCookieDomain: explicitDomain || (isProduction ? undefined : `.${tenantBaseDomain}`),
+    internalTenantSecret: secret || (isProduction ? undefined : DEV_TENANT_PROOF_SECRET),
+  };
+}
+
+const posture = resolvePosture(process.env);
+
+export const tenantBaseDomain = posture.tenantBaseDomain;
 
 export const apiBaseUrl = (
   process.env.API_INTERNAL_URL ??
@@ -13,10 +71,9 @@ export const apiBaseUrl = (
   'http://127.0.0.1:4000'
 ).replace(/\/+$/u, '');
 
-export const allowDevLogin =
-  process.env.ALLOW_DEV_LOGIN === '1' && process.env.NODE_ENV !== 'production';
+export const allowDevLogin = posture.allowDevLogin;
 
-export const isProduction = process.env.NODE_ENV === 'production';
+export const isProduction = posture.isProduction;
 
 /** Optional comma-separated tenant directory for edge validation (acme,contoso). */
 export const tenantAllowlist =
@@ -27,15 +84,10 @@ export const tenantAllowlist =
 /**
  * Share the session across tenant subdomains so switching hosts does not force a
  * second login. Tenant isolation is still enforced by the API (Host + membership
- * + selected organization), not by cookie visibility. Override in production
- * when the web origin is a single host.
+ * + selected organization), not by cookie visibility. Deployed profiles get a
+ * host-only cookie unless SESSION_COOKIE_DOMAIN explicitly opts into a domain.
  */
-export const sessionCookieDomain = (() => {
-  const explicit = process.env.SESSION_COOKIE_DOMAIN?.trim();
-  if (explicit) return explicit;
-  if (!isProduction) return `.${tenantBaseDomain}`;
-  return undefined;
-})();
+export const sessionCookieDomain = posture.sessionCookieDomain;
 
 export const sessionCookieName = 'platform_web_session';
 export const oidcStateCookieName = 'platform_web_oidc_state';
@@ -79,9 +131,7 @@ export const returnToCookieName = 'platform_web_return_to';
 
 /**
  * Shared secret used by middleware to sign the tenant headers that the BFF
- * forwards upstream. In production it must be set; in local development a
- * well-known fallback keeps the single-origin flow working.
+ * forwards upstream. Deployed profiles require it and refuse to sign without
+ * it; only an explicit local profile gets the well-known development fallback.
  */
-export const internalTenantSecret =
-  process.env.INTERNAL_TENANT_SECRET?.trim() ||
-  (isProduction ? undefined : 'local-development-tenant-proof');
+export const internalTenantSecret = posture.internalTenantSecret;

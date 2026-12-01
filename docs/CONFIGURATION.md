@@ -2,7 +2,7 @@
 
 This page documents the environment variables that the API, worker, and web app read. It describes purpose, defaults, and what changes in a production-like deployment. Local defaults live in [`.env.example`](../.env.example); the production-shaped template is [`.env.production.example`](../.env.production.example).
 
-The API validates configuration with `loadEnvironment` and the worker with `loadWorkerEnvironment`, both in [`packages/config/src/index.ts`](../packages/config/src/index.ts). The web app reads a smaller set directly in [`apps/web/lib/config.ts`](../apps/web/lib/config.ts) and does not run the API schema, so a missing web-only variable is a runtime failure, not a boot failure. The API and worker must be started with their full environment; a failure to parse is intentional and means the process should not start.
+The API validates configuration with `loadEnvironment` and the worker with `loadWorkerEnvironment`, both in [`packages/config/src/index.ts`](../packages/config/src/index.ts). The web app reads a smaller set directly in [`apps/web/lib/config.ts`](../apps/web/lib/config.ts) and does not run the API schema, so a missing web-only variable is a runtime failure, not a boot failure. The web app resolves its posture with the same rule through [`apps/web/lib/posture.ts`](../apps/web/lib/posture.ts): an explicit `SECURITY_PROFILE` wins, only `NODE_ENV=development`/`test` resolve to the local profile, and anything unset or unknown is treated as deployed. The resolved posture drives Secure and host-only session cookies, dev login, CSP strictness, HSTS and the tenant-proof secret. The API and worker must be started with their full environment; a failure to parse is intentional and means the process should not start.
 
 ## Security profile and fail-closed behavior
 
@@ -20,7 +20,7 @@ The API validates configuration with `loadEnvironment` and the worker with `load
 - An unset `NODE_ENV` resolves to `production`.
 - An unrecognized `NODE_ENV` is not a local profile. Security helpers treat it as deployed, and the API/worker schema rejects it because `NODE_ENV` is an enum.
 
-In other words, a missing or unknown `NODE_ENV` fails closed instead of silently disabling secure cookies, CSRF, HSTS, and the persistent OIDC state guard.
+In other words, a missing or unknown `NODE_ENV` fails closed instead of silently disabling secure cookies, CSRF, HSTS, and the persistent OIDC state guard. The web tier follows the same rule: a deployed profile without `INTERNAL_TENANT_SECRET` refuses to sign the tenant headers rather than falling back to the development literal, and the BFF answers `503 TENANT_PROOF_UNCONFIGURED`.
 
 When the resolved profile is `staging` or `production`, validation enforces all of the following:
 
@@ -49,7 +49,7 @@ The worker has additional production checks: it requires `PAYMENT_PROVIDER_API_K
 | `WEB_PORT`               | Next.js listen port, read outside the config package.                                         | `3000`                                         | Set by the web runtime.                                                                                  |
 | `WEB_ALLOWED_ORIGINS`    | Comma-separated exact browser origins allowed by CORS. No wildcards.                          | Empty                                          | Set every HTTPS origin. When empty, production validates `WEB_PUBLIC_URL` as the fallback origin.        |
 | `API_INTERNAL_URL`       | Server-side BFF base URL for API calls, read by the web app.                                  | `API_PUBLIC_URL`, then `http://127.0.0.1:4000` | Set the internal service URL when web and API are on different networks.                                 |
-| `INTERNAL_TENANT_SECRET` | Signs tenant headers from web middleware to the BFF. Read by the web app, not the API schema. | Local development fallback                     | Required. The web app has no boot check; requests fail if it is missing in production.                   |
+| `INTERNAL_TENANT_SECRET` | Signs tenant headers from web middleware to the BFF. Read by the web app, not the API schema. | Local development fallback                     | Required. No boot check: a deployed profile without it refuses to sign and the BFF answers `503 TENANT_PROOF_UNCONFIGURED`. |
 | `ALLOW_DEV_LOGIN`        | Enables test-only `dev-login` routes.                                                         | `0`                                            | Must be `0`. A value of `1` fails API startup in a production-like profile.                              |
 | `ALLOW_IN_MEMORY`        | Allows in-memory adapters instead of Redis/durable stores.                                    | Unset                                          | Must not be `1` in a production-like profile.                                                            |
 | `CSRF_STRICT`            | Enables strict CSRF checks.                                                                   | `0`                                            | Recommended: `1`. Not a boot-time production check, so an omitted value will not stop deployment.        |

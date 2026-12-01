@@ -1,6 +1,9 @@
 import type { NextConfig } from 'next';
+import { isProductionLike, resolveSecurityProfile } from './lib/posture';
 
-const isProduction = process.env.NODE_ENV === 'production';
+// Same fail-closed rule as middleware and the API/worker, so a missing or
+// misspelled NODE_ENV still ships HSTS. Keep in sync with lib/posture.ts.
+const isProduction = isProductionLike(resolveSecurityProfile(process.env));
 
 /**
  * Document CSP is nonce-based and therefore generated per request in

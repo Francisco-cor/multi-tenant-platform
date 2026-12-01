@@ -153,7 +153,9 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   // change.
   requestHeaders.set('x-pathname', `${pathname}${request.nextUrl.search}`);
   // Prove to the BFF that these tenant headers came from this middleware, not
-  // from a caller that reached the Next port directly.
+  // from a caller that reached the Next port directly. Deployed profiles
+  // without INTERNAL_TENANT_SECRET deliberately refuse to sign: the BFF then
+  // answers 503 TENANT_PROOF_UNCONFIGURED instead of trusting unsigned headers.
   requestHeaders.delete('x-tenant-proof');
   if (internalTenantSecret) {
     requestHeaders.set(
