@@ -13,6 +13,7 @@ import {
 import type { MembershipStatus, OrganizationStatus, Role } from '@platform/domain';
 import type {
   AcceptInvitationInput,
+  AuditPage,
   AuditRecord,
   BranchRecord,
   CreateInvitationInput,
@@ -20,6 +21,7 @@ import type {
   CreateOrganizationInput,
   IdentityStore,
   InvitationRecord,
+  MembershipPage,
   MembershipRecord,
   MembershipUserView,
   OrganizationRecord,
@@ -27,6 +29,7 @@ import type {
   StoreTenantContext,
   UserRecord,
 } from './identity-store.js';
+import { decodePageCursor, encodePageCursor, pageCursorBoundary } from './pagination.js';
 
 interface UserRow extends Record<string, unknown> {
   id: string;
@@ -436,10 +439,14 @@ export class PersistentIdentityStore implements IdentityStore {
 
   public async listMembershipsWithUsers(
     context: StoreTenantContext,
-  ): Promise<MembershipUserView[]> {
+    options: { limit?: number | undefined; cursor?: string | undefined } = {},
+  ): Promise<MembershipPage> {
     // tenant_users is the tenant-scoped projection of the global users table
     // (the tenant role cannot read oidc columns). One join replaces the
     // per-member getUser round trips.
+    const limit = Math.min(Math.max(options.limit ?? 100, 1), 100);
+    const cursor = decodePageCursor(options.cursor);
+    const after = cursor ? sql`and (m.created_at, m.id) > ${pageCursorBoundary(cursor)}` : sql``;
     return this.withTenant(context, async (transaction) => {
       const rows = await transaction.execute<
         MembershipRow & {
@@ -447,6 +454,7 @@ export class PersistentIdentityStore implements IdentityStore {
           email: string;
           display_name: string;
           user_active: boolean;
+          cursor_created_at: string;
         }
       >(sql`
         select
@@ -458,14 +466,19 @@ export class PersistentIdentityStore implements IdentityStore {
           u.id as user_ref,
           u.email,
           u.display_name,
-          u.active as user_active
+          u.active as user_active,
+          m.created_at::text as cursor_created_at
         from memberships m
         left join tenant_users u on u.membership_id = m.id and u.id = m.user_id
         where m.tenant_id = ${context.tenantId}::uuid
           and m.active = true
+          ${after}
         order by m.created_at, m.id
+        limit ${limit + 1}
       `);
-      return rows.map((row) => {
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      const items = page.map((row): MembershipUserView => {
         const membership = mapMembership(row);
         // A membership whose user row disappeared is still returned (the
         // in-memory adapter behaves the same) but without a user projection.
@@ -480,6 +493,12 @@ export class PersistentIdentityStore implements IdentityStore {
           },
         };
       });
+      const last = page[page.length - 1];
+      const nextCursor =
+        hasMore && last
+          ? encodePageCursor({ createdAt: last.cursor_created_at, id: last.id })
+          : null;
+      return { items, nextCursor };
     });
   }
 
@@ -894,40 +913,30 @@ export class PersistentIdentityStore implements IdentityStore {
       cursor?: string | undefined;
       action?: string | undefined;
     } = {},
-  ): Promise<AuditRecord[]> {
+  ): Promise<AuditPage> {
     return this.withTenant(context, async (transaction) => {
       const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
       const action = options.action ?? null;
-      let cursorCreatedAt: string | null = null;
-      let cursorId: string | null = null;
-      if (options.cursor) {
-        try {
-          const decoded = Buffer.from(options.cursor, 'base64url').toString('utf8');
-          const [ca, id] = decoded.split('|');
-          if (ca && id) {
-            cursorCreatedAt = ca;
-            cursorId = id;
-          } else if (decoded) {
-            cursorId = decoded;
-          }
-        } catch {
-          // ignore
-        }
-      }
-      const safeCursorId = isUuid(cursorId ?? undefined) ? cursorId : null;
-      const rows = await transaction.execute<AuditRow>(sql`
-        select id, tenant_id, actor_user_id, action, resource_id, request_id, trace_id, ip, result, created_at, metadata
+      const cursor = decodePageCursor(options.cursor);
+      const after = cursor ? sql`and (created_at, id) > ${pageCursorBoundary(cursor)}` : sql``;
+      const rows = await transaction.execute<AuditRow & { cursor_created_at: string }>(sql`
+        select id, tenant_id, actor_user_id, action, resource_id, request_id, trace_id, ip, result, created_at, metadata,
+               created_at::text as cursor_created_at
         from audit_log
         where tenant_id = ${context.tenantId}::uuid
           and (${action}::text is null or action = ${action})
-          and (
-            ${cursorCreatedAt}::timestamptz is null
-            or (created_at, id) > (${cursorCreatedAt}::timestamptz, ${safeCursorId}::uuid)
-          )
+          ${after}
         order by created_at, id
-        limit ${limit}
+        limit ${limit + 1}
       `);
-      return rows.map(mapAudit);
+      const hasMore = rows.length > limit;
+      const page = hasMore ? rows.slice(0, limit) : rows;
+      const last = page[page.length - 1];
+      const nextCursor =
+        hasMore && last
+          ? encodePageCursor({ createdAt: last.cursor_created_at, id: last.id })
+          : null;
+      return { items: page.map(mapAudit), nextCursor };
     });
   }
 }

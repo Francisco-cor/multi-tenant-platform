@@ -94,7 +94,7 @@ describe('audit coverage and failure rows', () => {
 
     // The failure row must not be visible from another tenant.
     const audit = await store.listAudit('tenant-contoso');
-    expect(audit.some((row) => row.action === 'inventory.reserved')).toBe(false);
+    expect(audit.items.some((row) => row.action === 'inventory.reserved')).toBe(false);
     await app.close();
   });
 

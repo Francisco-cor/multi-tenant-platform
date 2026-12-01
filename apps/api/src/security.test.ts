@@ -131,15 +131,60 @@ describe('Fase 11 — auditoría, validación estricta, SSRF, IDOR', () => {
       true,
     );
 
-    // Pagination: limit 1 should give nextCursor
-    const pag1 = await app.inject({
+    // An exactly full last page must not advertise a next page.
+    const exactPage = await app.inject({
       method: 'GET',
-      url: '/v1/audit?limit=1',
+      url: '/v1/audit?limit=1&action=invitation.created',
       headers: { host: 'acme.app.localhost', cookie: acmeCookie },
     });
-    expect(pag1.statusCode).toBe(200);
-    expect(pag1.json().data.length).toBe(1);
-    expect(pag1.json().nextCursor).toBeTruthy();
+    expect(exactPage.statusCode).toBe(200);
+    expect(exactPage.json().data.length).toBe(1);
+    expect(exactPage.json().nextCursor).toBeNull();
+
+    for (const [index, branchSlug] of ['audit-second', 'audit-third'].entries()) {
+      const branch = await app.inject({
+        method: 'POST',
+        url: '/v1/branches',
+        headers: { host: 'acme.app.localhost', cookie: acmeCookie },
+        payload: { slug: branchSlug, name: `Audit Branch ${index}` },
+      });
+      expect(branch.statusCode).toBe(201);
+    }
+
+    const fullPage = await app.inject({
+      method: 'GET',
+      url: '/v1/audit?limit=2&action=branch.created',
+      headers: { host: 'acme.app.localhost', cookie: acmeCookie },
+    });
+    expect(fullPage.statusCode).toBe(200);
+    expect(fullPage.json().data.length).toBe(2);
+    expect(fullPage.json().nextCursor).toBeNull();
+
+    const third = await app.inject({
+      method: 'POST',
+      url: '/v1/branches',
+      headers: { host: 'acme.app.localhost', cookie: acmeCookie },
+      payload: { slug: 'audit-fourth', name: 'Audit Branch 3' },
+    });
+    expect(third.statusCode).toBe(201);
+
+    const page1 = await app.inject({
+      method: 'GET',
+      url: '/v1/audit?limit=2&action=branch.created',
+      headers: { host: 'acme.app.localhost', cookie: acmeCookie },
+    });
+    expect(page1.statusCode).toBe(200);
+    expect(page1.json().data.length).toBe(2);
+    expect(page1.json().nextCursor).toBeTruthy();
+
+    const page2 = await app.inject({
+      method: 'GET',
+      url: `/v1/audit?limit=2&action=branch.created&cursor=${encodeURIComponent(page1.json().nextCursor as string)}`,
+      headers: { host: 'acme.app.localhost', cookie: acmeCookie },
+    });
+    expect(page2.statusCode).toBe(200);
+    expect(page2.json().data.length).toBe(1);
+    expect(page2.json().nextCursor).toBeNull();
 
     // Contoso should not see acme audit
     const contosoAudit = await app.inject({

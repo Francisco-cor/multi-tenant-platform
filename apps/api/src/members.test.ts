@@ -54,6 +54,69 @@ describe('members listing (S-34)', () => {
     await app.close();
   });
 
+  it('paginates members and caches each page separately', async () => {
+    const store = new InMemoryIdentityStore(true);
+    const app = buildApp({ allowDevLogin: true, store });
+    const cookie = await loginAs(app, 'user-alice');
+    await app.inject({
+      method: 'POST',
+      url: '/v1/auth/switch-organization',
+      headers: { cookie },
+      payload: { slug: 'acme' },
+    });
+
+    // Default page keeps the previous whole-list response for small tenants.
+    const defaults = await app.inject({
+      method: 'GET',
+      url: '/v1/members',
+      headers: { host: 'acme.app.localhost', cookie },
+    });
+    expect(defaults.statusCode).toBe(200);
+    expect(defaults.json().data).toHaveLength(2);
+    expect(defaults.json().nextCursor).toBeNull();
+
+    const first = await app.inject({
+      method: 'GET',
+      url: '/v1/members?limit=1',
+      headers: { host: 'acme.app.localhost', cookie },
+    });
+    expect(first.statusCode).toBe(200);
+    expect(first.headers['x-cache']).toBe('MISS');
+    const firstPage = first.json() as {
+      data: Array<{ userId: string }>;
+      nextCursor: string | null;
+    };
+    expect(firstPage.data).toHaveLength(1);
+    expect(typeof firstPage.nextCursor).toBe('string');
+
+    const cached = await app.inject({
+      method: 'GET',
+      url: '/v1/members?limit=1',
+      headers: { host: 'acme.app.localhost', cookie },
+    });
+    expect(cached.headers['x-cache']).toBe('HIT');
+    expect(cached.json()).toEqual(firstPage);
+
+    const second = await app.inject({
+      method: 'GET',
+      url: `/v1/members?limit=1&cursor=${encodeURIComponent(firstPage.nextCursor ?? '')}`,
+      headers: { host: 'acme.app.localhost', cookie },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.headers['x-cache']).toBe('MISS');
+    const secondPage = second.json() as {
+      data: Array<{ userId: string }>;
+      nextCursor: string | null;
+    };
+    expect(secondPage.data).toHaveLength(1);
+    expect(secondPage.nextCursor).toBeNull();
+    expect([...firstPage.data, ...secondPage.data].map((member) => member.userId).sort()).toEqual([
+      'user-acme-only',
+      'user-alice',
+    ]);
+
+    await app.close();
+  });
   it('does not leak members from another tenant', async () => {
     const store = new InMemoryIdentityStore(true);
     const app = buildApp({ allowDevLogin: true, store });
