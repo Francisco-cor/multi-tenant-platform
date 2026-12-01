@@ -42,7 +42,7 @@ Trust boundaries:
 | anónimo            | ninguno         | `/health/live`, `/health/ready`, `/v1/auth/login`, `/v1/auth/callback`, `/v1/auth/dev-login` (solo dev) |
 | `platform_app`     | DB tenant       | DML de negocio bajo RLS; no borra organizaciones/membresías                                             |
 | `platform_auth`    | DB credenciales | `users`, `sessions`, `invitations`, credenciales; no negocio                                            |
-| `platform_worker`  | DB relay        | `BYPASSRLS` solo para el dispatcher global; no sirve requests                                           |
+| `platform_worker`  | DB relay        | Sin `BYPASSRLS`: políticas globales para outbox/DLQ/entregas; en tablas tenant solo descubre ids        |
 | `platform_auditor` | DB auditoría    | Lectura de `platform_audit_log`; no sirve requests                                                      |
 
 La matriz completa está en `docs/permissions-matrix.md` y su fuente es `ROLE_PERMISSIONS`.

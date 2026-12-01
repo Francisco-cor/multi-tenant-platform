@@ -28,7 +28,10 @@ fallback existía precisamente porque el checkout no vinculaba la reserva.
 4. El worker sigue consumiendo reservas al recibir el pago. Si el pago falla, la
    reserva permanece activa hasta la expiración (15 min) o hasta que el cliente
    llame a `release`; se prefiere no liberar automáticamente ante un estado
-   incierto del proveedor.
+   incierto del proveedor. La expiración y la reconciliación de pagos se
+   ejecutan por tenant como `platform_app` dentro de una transacción tenant;
+   `platform_worker` solo descubre los tenants con trabajo
+   (`platform_due_tenants`, migración `0035`) y nunca lee las tablas tenant.
 5. `inventory_reservations.order_id` obtiene FK `NOT VALID` e índice parcial para
    no reescribir datos históricos en el despliegue.
 
@@ -41,6 +44,10 @@ fallback existía precisamente porque el checkout no vinculaba la reserva.
 - Los stores en memoria implementan las mismas transiciones para tests; el
   vínculo in-memory se hace después de crear la orden, por lo que no es
   transaccional fuera de PostgreSQL (solo afecta a desarrollo/tests).
+- Ningún job cross-tenant necesita grants sobre `inventory_reservations` ni
+  `payment_attempts`: el rol global solo enumera tenants y el trabajo de filas
+  corre como `platform_app` con RLS forzado. Ver
+  `apps/worker/src/maintenance.integration.test.ts`.
 - Sigue faltando el modelo de líneas de pedido y precios calculados en servidor:
   el importe continúa siendo responsabilidad del llamante en este vertical de
   referencia.

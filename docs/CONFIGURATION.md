@@ -89,16 +89,16 @@ The invitation page at `/invitations/<token>` is public: it explains the sign-in
 
 PostgreSQL is the system of record and the final tenant-isolation boundary. Role separation matters as much as the connection string.
 
-| Variable               | Purpose                                                                | Default           | Production requirement                                                                                      |
-| ---------------------- | ---------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`         | PostgreSQL connection string for migrations and runtime.               | Unset             | Required by API and worker. Use TLS and a least-privilege role.                                             |
-| `DATABASE_ROLE`        | Tenant-scoped request role used by the API.                            | Unset             | Set to `platform_app`. The schema validates the identifier shape but does not infer the role.               |
-| `WORKER_DATABASE_ROLE` | Role used by tenant-scoped worker handlers and by the relay bootstrap. | `platform_worker` | Set explicitly and keep separate from `platform_app`. The global outbox relay is the only `BYPASSRLS` path. |
-| `POSTGRES_DB`          | Local Compose database name.                                           | `platform`        | Local Compose only; not read by the application config.                                                     |
-| `POSTGRES_USER`        | Local Compose database user.                                           | `platform`        | Local Compose only.                                                                                         |
-| `POSTGRES_PASSWORD`    | Local Compose database password.                                       | `platform`        | Local Compose only. Never reuse it in a deployed database.                                                  |
+| Variable               | Purpose                                                               | Default           | Production requirement                                                                                                                                   |
+| ---------------------- | --------------------------------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`         | PostgreSQL connection string for migrations and runtime.              | Unset             | Required by API and worker. Use TLS and a least-privilege role.                                                                                          |
+| `DATABASE_ROLE`        | Tenant-scoped request role used by the API.                           | Unset             | Set to `platform_app`. The schema validates the identifier shape but does not infer the role.                                                            |
+| `WORKER_DATABASE_ROLE` | Role used by the relay, the DLQ and the maintenance tenant discovery. | `platform_worker` | Set explicitly and keep separate from `platform_app`. It has no `BYPASSRLS`; tenant-table maintenance runs as `platform_app` inside tenant transactions. |
+| `POSTGRES_DB`          | Local Compose database name.                                          | `platform`        | Local Compose only; not read by the application config.                                                                                                  |
+| `POSTGRES_USER`        | Local Compose database user.                                          | `platform`        | Local Compose only.                                                                                                                                      |
+| `POSTGRES_PASSWORD`    | Local Compose database password.                                      | `platform`        | Local Compose only. Never reuse it in a deployed database.                                                                                               |
 
-The API connection uses `platform_app`; authentication paths use the separate `platform_auth` role described in [tenant isolation](architecture/tenant-isolation.md). The worker relay uses `platform_worker` with `BYPASSRLS`, and tenant-scoped handlers must not inherit that privilege.
+The API connection uses `platform_app`; authentication paths use the separate `platform_auth` role described in [tenant isolation](architecture/tenant-isolation.md). The worker relay uses `platform_worker` without `BYPASSRLS` (migration `0025`): it has explicit global-row policies for outbox, DLQ, webhook deliveries and job leases, and tenant-scoped maintenance runs as `platform_app` inside a tenant transaction.
 
 ## Redis
 
