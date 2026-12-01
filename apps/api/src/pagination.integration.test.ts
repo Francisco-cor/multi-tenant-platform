@@ -3,6 +3,7 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseHandle } from '@platform/db';
 import { buildApp } from './app.js';
+import { PersistentInventoryStore } from './inventory-store.js';
 import { PersistentPaymentStore } from './payment-store.js';
 import { PersistentIdentityStore } from './persistent-identity-store.js';
 import { PersistentWebhookStore } from './webhook-store.js';
@@ -41,6 +42,7 @@ suite('keyset cursor precision', () => {
     database = createDatabase(connectionString, { role: 'platform_app', maxConnections: 3 });
     const identityStore = new PersistentIdentityStore(database);
     const paymentStore = new PersistentPaymentStore(database);
+    const inventoryStore = new PersistentInventoryStore(database);
     const webhookStore = new PersistentWebhookStore(database, encryptionKey);
     await admin`
       insert into users (id, oidc_issuer, oidc_subject, email, display_name)
@@ -66,6 +68,7 @@ suite('keyset cursor precision', () => {
       allowDevLogin: true,
       store: identityStore,
       paymentStore,
+      inventoryStore,
       webhookStore,
     });
     const login = await app.inject({
@@ -86,6 +89,8 @@ suite('keyset cursor precision', () => {
       await admin`alter table audit_log enable trigger audit_log_no_delete`;
       await admin`delete from webhook_deliveries where tenant_id = ${tenantId}`;
       await admin`delete from webhook_endpoints where tenant_id = ${tenantId}`;
+      await admin`delete from inventory_reservations where tenant_id = ${tenantId}`;
+      await admin`delete from products where tenant_id = ${tenantId}`;
       await admin`delete from orders where tenant_id = ${tenantId}`;
       await admin`delete from memberships where tenant_id = ${tenantId}`;
       await admin`delete from branches where tenant_id = ${tenantId}`;
@@ -146,6 +151,56 @@ suite('keyset cursor precision', () => {
 
     expect(cursor).toBeNull();
     expect(seen.sort()).toEqual([...orderIds].sort());
+  });
+
+  it('returns every reservation that shares the cursor timestamp', async () => {
+    const productId = randomUUID();
+    await admin`
+      insert into products (id, tenant_id, sku, name)
+      values (${productId}, ${tenantId}, 'cursor-sku', 'Cursor product')
+    `;
+    const reservationIds = [randomUUID(), randomUUID(), randomUUID()];
+    await admin.begin(async (tx) => {
+      for (const id of reservationIds) {
+        await tx`
+          insert into inventory_reservations (
+            id, tenant_id, branch_id, product_id, quantity, status, expires_at, created_by, created_at
+          )
+          values (
+            ${id},
+            ${tenantId},
+            ${branchId},
+            ${productId},
+            1,
+            'active',
+            now() + interval '15 minutes',
+            ${userId},
+            date_trunc('milliseconds', now()) + interval '654 microseconds'
+          )
+        `;
+      }
+    });
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 10; page += 1) {
+      const query = cursor ? `?limit=1&cursor=${encodeURIComponent(cursor)}` : '?limit=1';
+      const response = await app.inject({
+        method: 'GET',
+        url: `/v1/inventory/reservations${query}`,
+        headers: { host, cookie },
+      });
+      expect(response.statusCode).toBe(200);
+      const body = response.json() as {
+        data: Array<{ id: string }>;
+        nextCursor: string | null;
+      };
+      seen.push(...body.data.map((reservation) => reservation.id));
+      cursor = body.nextCursor;
+      if (!cursor) break;
+    }
+    expect(cursor).toBeNull();
+    expect(seen.sort()).toEqual([...reservationIds].sort());
   });
 
   it('accepts a cursor minted before the timestamp format changed', async () => {
