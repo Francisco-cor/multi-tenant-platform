@@ -76,4 +76,41 @@ suite('persistent API keys with PostgreSQL RLS', () => {
     await expect(store.verify(rotated.record.prefix, rotated.raw, tenantA)).resolves.toBeNull();
     await expect(store.list(contextB)).resolves.toEqual({ items: [], nextCursor: null });
   });
+
+  it('throttles the last_used_at write without freezing the value (B-12)', async () => {
+    const contextA = { tenantId: tenantA, requestId: 'api-key-throttle', userId };
+    const created = await store.create(contextA, {
+      name: 'throttled-key',
+      scopes: ['orders:read'],
+      createdBy: userId,
+    });
+
+    const first = await store.verify(created.record.prefix, created.raw, tenantA);
+    expect(first?.lastUsedAt).toBeGreaterThan(0);
+    const afterFirst = await admin`
+      select last_used_at, updated_at from api_keys where id = ${created.record.id}
+    `;
+    expect(afterFirst[0]?.last_used_at).not.toBeNull();
+
+    // A second use inside the window must not touch the hot row again.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const second = await store.verify(created.record.prefix, created.raw, tenantA);
+    expect(second?.lastUsedAt).toBe(first?.lastUsedAt);
+    const afterSecond = await admin`
+      select last_used_at, updated_at from api_keys where id = ${created.record.id}
+    `;
+    expect(new Date(afterSecond[0]!.updated_at as string).getTime()).toBe(
+      new Date(afterFirst[0]!.updated_at as string).getTime(),
+    );
+
+    // Once the stored value ages out the next request refreshes it.
+    await admin`
+      update api_keys
+      set last_used_at = now() - interval '2 hours', updated_at = now() - interval '2 hours'
+      where id = ${created.record.id}
+    `;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const refreshed = await store.verify(created.record.prefix, created.raw, tenantA);
+    expect(refreshed?.lastUsedAt).toBeGreaterThan(first!.lastUsedAt!);
+  });
 });

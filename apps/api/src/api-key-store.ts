@@ -37,6 +37,22 @@ export function validateScopes(scopes: string[]): void {
   }
 }
 
+/**
+ * `last_used_at` is an operator convenience, not an audit record. Updating it on
+ * every request turns each API-key read into a row lock, a WAL write and index
+ * maintenance on a hot table, and serialises concurrent callers on one key
+ * (B-12). Refresh it at most once per window; the first use always writes.
+ */
+export const API_KEY_LAST_USED_THROTTLE_MS = 60_000;
+
+export function shouldRefreshLastUsed(
+  lastUsedAt: number | null,
+  now: number,
+  throttleMs = API_KEY_LAST_USED_THROTTLE_MS,
+): boolean {
+  return lastUsedAt === null || now - lastUsedAt >= throttleMs;
+}
+
 export function generateApiKey(): { raw: string; prefix: string; hash: string } {
   const raw = `pk_${randomBytes(24).toString('base64url')}`;
   const prefix = raw.slice(0, 8);
@@ -211,16 +227,21 @@ export class InMemoryApiKeyStore implements ApiKeyStore {
 
   async verify(prefix: string, raw: string, tenantId?: string): Promise<ApiKeyRecord | null> {
     const hash = createHash('sha256').update(raw).digest('hex');
+    const now = Date.now();
     for (const k of this.keys.values()) {
       if (
         k.prefix === prefix &&
         (!tenantId || k.tenantId === tenantId) &&
         hashesMatch(k.hash, hash) &&
         !k.revokedAt &&
-        (!k.expiresAt || k.expiresAt > Date.now())
+        (!k.expiresAt || k.expiresAt > now)
       ) {
-        k.lastUsedAt = Date.now();
-        this.keys.set(k.id, k);
+        // Same throttling as the persistent adapter: the timestamp is
+        // approximate by one window (B-12).
+        if (shouldRefreshLastUsed(k.lastUsedAt, now)) {
+          k.lastUsedAt = now;
+          this.keys.set(k.id, k);
+        }
         return k;
       }
     }
@@ -368,12 +389,18 @@ export class PersistentApiKeyStore implements ApiKeyStore {
       const row = rows[0];
       if (!row || !hashesMatch(row.hash, hash)) return null;
       if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) return null;
+      // Refresh at most once per window (B-12). The update is conditional so
+      // concurrent replicas cannot each queue a write for the same key.
       const used = await tx.execute<{ last_used_at: string }>(sql`
         update api_keys set last_used_at = now(), updated_at = now()
         where id = ${row.id}::uuid and tenant_id = ${tenantId}::uuid
+          and (
+            last_used_at is null
+            or last_used_at <= now() - (${API_KEY_LAST_USED_THROTTLE_MS}::text || ' milliseconds')::interval
+          )
         returning last_used_at
       `);
-      return mapApiKeyRow({ ...row, last_used_at: used[0]?.last_used_at ?? null });
+      return mapApiKeyRow({ ...row, last_used_at: used[0]?.last_used_at ?? row.last_used_at });
     });
   }
 
