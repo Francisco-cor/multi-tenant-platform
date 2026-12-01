@@ -36,7 +36,7 @@
     "test:unit": "node scripts/assert-tests.mjs --suite unit --exclude @platform/web --label unit",
     "test:coverage": "node scripts/assert-tests.mjs --suite unit --exclude @platform/web --coverage --thresholds lines=45,statements=45,functions=45,branches=55 --label coverage",
     "test:integration": "turbo run test:integration",
-    "test:scripts": "node --test scripts/analyze-migrations.test.mjs scripts/docker-tag.test.mjs",
+    "test:scripts": "node --test \"scripts/*.test.mjs\"",
     "test:e2e": "playwright test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

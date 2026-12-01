@@ -33,7 +33,7 @@ Cada operación protegida documenta `401` y `403`. `POST /v1/orders` exige `Idem
 4. exige los cuatro esquemas de seguridad, `401`/`403` en operaciones protegidas e `Idempotency-Key` requerido en `POST /v1/orders`;
 5. imprime el hash de [`openapi.yaml`](./openapi.yaml) si cambia. El archivo [`.openapi.hash`](./.openapi.hash) es solo un recordatorio de cambio intencional; no sustituye la comparación de rutas.
 
-Casos del gate: `node --test scripts/check-openapi.test.mjs`. La comparación también corre en `pnpm --filter @platform/api test`, que falla ante cualquier drift entre la especificación y el runtime.
+Casos del gate: `pnpm test:scripts` ejecuta `node --test "scripts/*.test.mjs"`, incluidos los ocho casos de `scripts/check-openapi.test.mjs`. La comparación también corre en `pnpm --filter @platform/api test`, que falla ante cualquier drift entre la especificación y el runtime.
 
 ## Cobertura actual
 
