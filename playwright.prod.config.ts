@@ -56,7 +56,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: CI,
   retries: CI ? 1 : 0,
-  reporter: [['list'], ['html', { open: 'never', outputFolder: 'test-results/prod-report' }]],
+  reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report/prod' }]],
   use: {
     baseURL: WEB_URL,
     // Existing E2E copy is Spanish; header checks are locale-independent.

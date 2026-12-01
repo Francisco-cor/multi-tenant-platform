@@ -5,7 +5,6 @@ const API = process.env.API_URL || 'http://127.0.0.1:4000';
 const WEB = process.env.WEB_URL || 'http://localhost:3000';
 const BASE_DOMAIN = process.env.TENANT_BASE_DOMAIN || 'app.localhost';
 const WEB_PORT = new URL(WEB).port || '3000';
-const PROD_MODE = process.env.PLAYWRIGHT_PROD === '1';
 
 const ACME_WEB = `http://acme.${BASE_DOMAIN}:${WEB_PORT}`;
 const CONTOSO_WEB = `http://contoso.${BASE_DOMAIN}:${WEB_PORT}`;
@@ -161,17 +160,11 @@ test.describe('web BFF + tenant shell', () => {
     expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
     const cacheControl = headers['cache-control'] ?? '';
     expect(cacheControl).toContain('no-store');
-    // Next dev rewrites dynamic pages to `no-store, must-revalidate`; the
-    // production server (and every deployment) must keep HTML private.
-    if (PROD_MODE) expect(cacheControl).toContain('private');
-
-    if (PROD_MODE) {
-      expect(csp).toContain("'strict-dynamic'");
-      expect(csp).not.toContain("'unsafe-eval'");
-      expect(headers['strict-transport-security']).toContain('max-age=31536000');
-    } else {
-      expect(headers['strict-transport-security']).toBeUndefined();
-    }
+    // This spec runs against the Next dev server and asserts only the headers
+    // that exist in every posture. The deployed-only CSP, HSTS and `private`
+    // assertions live in tests/e2e/prod-headers.spec.ts, which CI runs with
+    // playwright.prod.config.ts against `next start`.
+    expect(headers['strict-transport-security']).toBeUndefined();
   });
 
   test('owner can create an order and retries reuse the same idempotency result', async ({

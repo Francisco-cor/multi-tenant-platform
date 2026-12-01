@@ -1,6 +1,22 @@
 # Browser E2E
 
-`playwright.config.ts` starts everything the suite needs:
+## What CI runs
+
+Two separate jobs run these specs automatically for same-repository pull
+requests and pushes to `main`. Fork PRs skip both because they do not receive
+repository context; `ci-gate` records the skip instead of treating it as a pass.
+
+| Job            | Command                                                        | Config                      | Server                                   |
+| -------------- | -------------------------------------------------------------- | --------------------------- | ---------------------------------------- |
+| `e2e`          | `pnpm exec playwright test`                                    | `playwright.config.ts`      | Next dev on port 3000                    |
+| `prod-headers` | `pnpm exec playwright test --config playwright.prod.config.ts` | `playwright.prod.config.ts` | `next build` + `next start` on port 3300 |
+
+`playwright.config.ts` ignores `prod-headers.spec.ts` and
+`playwright.prod.config.ts` matches only that spec, so neither suite pretends to
+cover the other. The production job gets its own runner slot: building and
+serving `next start` must not compete with the dev server on the same runner.
+
+`playwright.config.ts` starts everything the dev-server suite needs:
 
 - the real merged API via `tests/e2e/api-server.mts` in **in-memory mode**
   (`ALLOW_DEV_LOGIN=1`, `RATE_LIMIT_ENABLED=0`, `TRUST_PROXY=0`);
@@ -17,6 +33,7 @@ pnpm exec playwright test
 
 ## Production header checks
 
+CI runs this suite as the `prod-headers` job. Locally,
 `playwright.prod.config.ts` builds web with `NODE_ENV=production` and
 `SECURITY_PROFILE=production`, runs `next start` on port 3300 and checks CSP
 (`strict-dynamic`, no `unsafe-eval`), HSTS, frame denial and `private, no-store`
