@@ -67,6 +67,7 @@ import {
   extractCorrelation,
   generateTraceId,
   getCorrelation,
+  sanitizeRequestId,
   setCorrelationPatch,
 } from '@platform/observability';
 import {
@@ -930,10 +931,12 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
     // an explicitly configured reverse proxy. Boolean `true` is rejected in
     // production-like environments because any peer could spoof the source IP.
     trustProxy: trustProxy as unknown as boolean | string[],
+    // The raw header is written to audit rows, echoed and logged, so it must
+    // pass the same sanitiser as the correlation context: a client-supplied id
+    // is kept when it matches the bounded pattern and replaced with a UUID
+    // otherwise (B-22).
     genReqId: (req) =>
-      (req.headers['x-request-id'] as string) ??
-      (req.headers['x-correlation-id'] as string) ??
-      randomUUID(),
+      sanitizeRequestId(req.headers['x-request-id'] ?? req.headers['x-correlation-id']),
   });
 
   registerSecurity(app, {

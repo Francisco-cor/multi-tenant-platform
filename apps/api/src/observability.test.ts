@@ -83,6 +83,47 @@ describe('Fase 12 — Observabilidad: correlation, RED, logs redact, metrics', (
     await app.close();
   });
 
+  it('sanitises an untrusted x-request-id before it reaches audit and logs (B-22)', async () => {
+    const app = buildApp({ allowDevLogin: true });
+    await app.ready();
+    const cookie = await loginAs(app, 'user-alice');
+    await app.inject({
+      method: 'POST',
+      url: '/v1/auth/switch-organization',
+      headers: { cookie },
+      payload: { slug: 'acme' },
+    });
+
+    const hostile = 'x'.repeat(5_000);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/orders',
+      headers: {
+        host: 'acme.app.localhost',
+        cookie,
+        'x-request-id': hostile,
+        'idempotency-key': 'b22-order-idempotency-0001',
+      },
+      payload: { branchId: 'branch-acme-main', amountCents: 222 },
+    });
+    expect(res.statusCode).toBe(201);
+    const requestId = res.headers['x-request-id'] as string;
+    expect(requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(requestId).not.toBe(hostile);
+
+    const auditRes = await app.inject({
+      method: 'GET',
+      url: '/v1/audit?limit=10',
+      headers: { host: 'acme.app.localhost', cookie },
+    });
+    expect(auditRes.statusCode).toBe(200);
+    const audit = auditRes.json() as { data: Array<{ requestId: string }> };
+    expect(audit.data.some((row) => row.requestId === requestId)).toBe(true);
+    // The raw 5 000-char header must not be persisted anywhere in the audit.
+    expect(auditRes.body).not.toContain(hostile);
+    await app.close();
+  });
+
   it('genera traceId si no se envia y lo propaga en header', async () => {
     const app = buildApp({ allowDevLogin: true });
     await app.ready();
