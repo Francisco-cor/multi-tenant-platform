@@ -124,6 +124,7 @@ const en = {
   'status.draft': 'Draft',
 
   'loading.context': 'Loading organization context…',
+  'loading.page': 'Loading…',
   'shell.nav.settings': 'Settings',
 
   'settings.eyebrow': 'Organization',
@@ -501,6 +502,7 @@ const es: Record<MessageKey, string> = {
   'status.draft': 'Borrador',
 
   'loading.context': 'Cargando contexto de la organización…',
+  'loading.page': 'Cargando…',
   'shell.nav.settings': 'Ajustes',
 
   'settings.eyebrow': 'Organización',
