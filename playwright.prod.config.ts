@@ -1,9 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
 
-process.env.PLAYWRIGHT_PROD = '1';
-
 const CI = Boolean(process.env.CI);
 const API_URL = process.env.API_URL || 'http://127.0.0.1:4000';
+// Single source of the production web origin: `use.baseURL` below is what the
+// spec resolves its tenant URLs from, so there is no second variable to drift.
 const WEB_URL = process.env.PROD_WEB_URL || 'http://localhost:3300';
 const BASE_DOMAIN = process.env.TENANT_BASE_DOMAIN || 'app.localhost';
 const WEB_PORT = new URL(WEB_URL).port || '3300';
@@ -37,6 +37,9 @@ delete apiEnv.REDIS_URL;
 const webEnv: Record<string, string> = {
   ...inheritedEnv,
   NODE_ENV: 'production',
+  // Pin the posture: an inherited SECURITY_PROFILE=development would otherwise
+  // build a non-production web tier and make this suite test the wrong thing.
+  SECURITY_PROFILE: 'production',
   TENANT_BASE_DOMAIN: BASE_DOMAIN,
   ALLOW_DEV_LOGIN: '1',
   API_INTERNAL_URL: API_URL,
@@ -53,7 +56,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: CI,
   retries: CI ? 1 : 0,
-  reporter: [['list'], ['html', { open: 'never', outputFolder: 'test-results/prod-report' }]],
+  reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report/prod' }]],
   use: {
     baseURL: WEB_URL,
     // Existing E2E copy is Spanish; header checks are locale-independent.

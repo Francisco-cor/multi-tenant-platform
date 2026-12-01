@@ -377,6 +377,55 @@ jobs:
             test-results/
           retention-days: 7
 
+  prod-headers:
+    # Production-posture CSP/HSTS suite. playwright.prod.config.ts builds the
+    # web app and serves it with `next start` on its own port (3300), so it runs
+    # in its own runner slot instead of competing with the dev-server E2E job.
+    # Same fork policy as e2e: fork PRs skip it and ci-gate records the skip.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      # The config builds web with NODE_ENV=production and
+      # SECURITY_PROFILE=production, then starts `next start` on port 3300.
+      - name: Run production header suite
+        run: pnpm exec playwright test --config playwright.prod.config.ts
+        env:
+          CI: 'true'
+          TENANT_BASE_DOMAIN: app.localhost
+
+      - name: Upload Playwright production report on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-prod-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
   dependency-review:
     # Diff direct and transitive dependencies against the base ref before merge.
     # No write permission is requested, so this also runs on fork heads. On
@@ -402,7 +451,7 @@ jobs:
     # branch protection, so this check surfaces skips in the job summary and
     # fails on failures, cancellations and unexpected skips.
     if: always()
-    needs: [quality, unit, integration, security, docker, codeql, e2e]
+    needs: [quality, unit, integration, security, docker, codeql, e2e, prod-headers]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -426,7 +475,7 @@ jobs:
             rows.push(`| ${job} | ${info.result} |`);
             if (info.result === 'failure' || info.result === 'cancelled') failed = true;
             if (info.result !== 'skipped') continue;
-            if (job === 'e2e' && isFork) skippedByDesign.push(job);
+            if ((job === 'e2e' || job === 'prod-headers') && isFork) skippedByDesign.push(job);
             else if (job === 'codeql' && (!codeqlEnabled || isFork)) skippedByDesign.push(job);
             else failed = true;
           }
