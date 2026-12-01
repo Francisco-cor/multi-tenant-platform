@@ -480,13 +480,24 @@ paths:
       tags: [Members]
       operationId: listMembers
       summary: Lista miembros
-      description: Cache privada por tenant; cabeceras `x-cache` y `cache-control`.
+      description: |
+        Paginación keyset opaca sobre `{ data, nextCursor }`; las respuestas se
+        cachean por tenant y por página (`x-cache` y `cache-control`). El
+        `limit` por defecto es 100 para conservar la lista completa de los
+        tenants pequeños; sigue `nextCursor` para el resto. `nextCursor` es
+        null cuando no quedan miembros.
       security:
         - cookieAuth: []
         - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 100 }
       responses:
         '200':
-          description: Miembros del tenant.
+          description: Página de miembros del tenant.
           headers:
             x-cache:
               schema: { type: string, enum: [HIT, MISS] }
@@ -1235,6 +1246,9 @@ paths:
       tags: [Webhooks]
       operationId: listWebhookDeliveries
       summary: Lista entregas
+      description: |
+        Paginación keyset opaca. Repetir `cursor` devuelve la página siguiente y
+        `nextCursor` es null al final. Sin cursor se devuelve la primera página.
       security:
         - cookieAuth: []
         - bearerAuth: []
@@ -1248,6 +1262,7 @@ paths:
           in: query
           required: false
           schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - $ref: '#/components/parameters/Cursor'
       responses:
         '200':
           description: Entregas del tenant.
@@ -2442,11 +2457,14 @@ components:
         description: { type: string, maxLength: 500 }
     MembershipListResponse:
       type: object
-      required: [data]
+      required: [data, nextCursor]
       properties:
         data:
           type: array
           items: { $ref: '#/components/schemas/Membership' }
+        nextCursor:
+          type: [string, 'null']
+          description: Cursor opaco para la siguiente página; null en la última.
     MembershipResponse:
       type: object
       required: [membership]
@@ -2797,11 +2815,14 @@ components:
         lastError: { type: [string, 'null'] }
     WebhookDeliveryListResponse:
       type: object
-      required: [data]
+      required: [data, nextCursor]
       properties:
         data:
           type: array
           items: { $ref: '#/components/schemas/WebhookDeliverySummary' }
+        nextCursor:
+          type: [string, 'null']
+          description: Cursor opaco para la siguiente página; null en la última.
     WebhookDeliveryResponse:
       type: object
       required: [delivery]
