@@ -3,7 +3,7 @@ import type { DatabaseHandle } from '@platform/db';
 import { canTransition } from '@platform/domain';
 import { metrics } from '@platform/observability';
 import type { PaymentProvider } from '../providers/paymentProvider.js';
-import { workerGlobalTransaction } from '../tenant-db.js';
+import { dueTenantIds, workerTenantTransaction } from '../tenant-db.js';
 import { consumeOrderReservations } from './expireReservations.js';
 
 export interface ReconcileResult {
@@ -29,11 +29,21 @@ export interface ReconcileOptions {
   tenantId?: string | undefined;
 }
 
+interface TenantReconcileResult extends ReconcileResult {
+  /** Open pending/unknown attempts left in the tenant (gauge input). */
+  openPending: number;
+  openUnknown: number;
+}
+
 /** How often a permanently-unknown attempt is re-polled. */
 const UNKNOWN_REPOLL_SQL = sql`and (last_error is null or last_error not like 'reconciled:unknown%' or updated_at < now() - interval '1 hour')`;
 
 /**
- * Reconciles stale pending/unknown payment_attempts.
+ * Reconciles stale pending/unknown payment_attempts for **one** tenant.
+ *
+ * Runs inside tenant transactions opened as `platform_app`
+ * (`workerTenantTransaction`), so `app.tenant_id` and RLS apply and
+ * `platform_worker` no longer needs rights on `payment_attempts`.
  *
  * - Rows are claimed with a short reconciliation lease (`last_error` marker)
  *   before any provider call, so replicas do not reconcile the same row
@@ -46,11 +56,12 @@ const UNKNOWN_REPOLL_SQL = sql`and (last_error is null or last_error not like 'r
  * - A recovered payment emits `order.paid` (the subscribed event) and consumes
  *   the order's reservations (P1-8, P2-12).
  */
-export async function reconcilePayments(
+async function reconcileTenantPayments(
   db: DatabaseHandle,
+  tenantId: string,
   provider: PaymentProvider,
-  options: ReconcileOptions = {},
-): Promise<ReconcileResult> {
+  options: ReconcileOptions,
+): Promise<TenantReconcileResult> {
   const batchSize = options.batchSize ?? 100;
   const staleMs = options.staleMs ?? 5 * 60 * 1000;
   const now = options.now?.() ?? new Date();
@@ -58,44 +69,70 @@ export async function reconcilePayments(
   const staleIso = new Date(now.getTime() - staleMs).toISOString();
 
   const attemptId = options.attemptId;
-  if (attemptId && !options.tenantId) throw new Error('reconcile_tenant_required');
   // A targeted reconciliation is driven by an emitted event, not by staleness,
   // and must include `failed` so a late capture can be compensated.
-  const targetScope = attemptId
-    ? sql`and id=${attemptId}::uuid and tenant_id=${options.tenantId}::uuid`
-    : sql``;
+  const targetScope = attemptId ? sql`and id=${attemptId}::uuid` : sql``;
   const statusScope = attemptId ? sql`('pending','unknown','failed')` : sql`('pending','unknown')`;
   const staleScope = attemptId ? sql`` : sql`and updated_at < ${staleIso}::timestamptz`;
 
-  const batch = await workerGlobalTransaction(db, async (tx) => {
-    const rows = await tx.execute<{
-      id: string;
-      tenant_id: string;
-      order_id: string;
-      provider_key: string;
-      status: string;
-      provider_ref: string | null;
-      payment_method_id: string | null;
-      amount_cents: number;
-      currency: string;
-      updated_at: string;
-      last_error: string | null;
-    }>(sql`
+  const batch = await workerTenantTransaction(
+    db,
+    tenantId,
+    'maintenance:reconcile_payments',
+    (tx) =>
+      tx.execute<{
+        id: string;
+        tenant_id: string;
+        order_id: string;
+        provider_key: string;
+        status: string;
+        provider_ref: string | null;
+        payment_method_id: string | null;
+        amount_cents: number;
+        currency: string;
+        updated_at: string;
+        last_error: string | null;
+      }>(sql`
       select id, tenant_id, order_id, provider_key, status, provider_ref, payment_method_id,
              amount_cents, currency, updated_at, last_error
       from payment_attempts
-      where status in ${statusScope} ${staleScope} ${targetScope}
+      where tenant_id = ${tenantId}::uuid
+        and status in ${statusScope} ${staleScope} ${targetScope}
         ${attemptId ? sql`` : UNKNOWN_REPOLL_SQL}
       order by updated_at
       limit ${batchSize}
       for update skip locked
-    `);
-    return rows;
-  });
+    `),
+  );
+
+  // Exact open counts for the pending/unknown gauges. The sweep visits every
+  // tenant that has an open attempt, so summing these per-tenant numbers
+  // across the sweep preserves the previous global gauge.
+  const open = await workerTenantTransaction(db, tenantId, 'maintenance:payment_metrics', (tx) =>
+    tx.execute<{ status: string; count: string }>(sql`
+      select status, count(*)::text as count
+      from payment_attempts
+      where tenant_id = ${tenantId}::uuid and status in ('pending','unknown')
+      group by status
+    `),
+  );
+  let openPending = 0;
+  let openUnknown = 0;
+  for (const row of open) {
+    if (row.status === 'pending') openPending = Number(row.count);
+    if (row.status === 'unknown') openUnknown = Number(row.count);
+  }
 
   if (batch.length === 0) {
-    await refreshPaymentMetrics(db);
-    return { reconciled: 0, paid: 0, failed: 0, unknown: 0, durationMs: Date.now() - start };
+    return {
+      reconciled: 0,
+      paid: 0,
+      failed: 0,
+      unknown: 0,
+      durationMs: Date.now() - start,
+      openPending,
+      openUnknown,
+    };
   }
 
   let paid = 0;
@@ -103,7 +140,6 @@ export async function reconcilePayments(
   let unknown = 0;
 
   for (const row of batch) {
-    const tenantId = row.tenant_id;
     const attemptId = row.id;
     const orderId = row.order_id;
     const providerKey = row.provider_key;
@@ -111,15 +147,19 @@ export async function reconcilePayments(
     const previousError = row.last_error;
 
     // Claim the row for this pass. A crashed reconciler releases it after 2 min.
-    const claimed = await workerGlobalTransaction(db, (tx) =>
-      tx.execute<{ id: string }>(sql`
-        update payment_attempts
-        set last_error='reconciling:' || now()::text, updated_at=now()
-        where id=${attemptId}::uuid and tenant_id=${tenantId}::uuid
-          and status in ${statusScope}
-          and (last_error is null or last_error not like 'reconciling:%' or updated_at < now() - interval '2 minutes')
-        returning id
-      `),
+    const claimed = await workerTenantTransaction(
+      db,
+      tenantId,
+      'maintenance:reconcile_payments',
+      (tx) =>
+        tx.execute<{ id: string }>(sql`
+          update payment_attempts
+          set last_error='reconciling:' || now()::text, updated_at=now()
+          where id=${attemptId}::uuid and tenant_id=${tenantId}::uuid
+            and status in ${statusScope}
+            and (last_error is null or last_error not like 'reconciling:%' or updated_at < now() - interval '2 minutes')
+          returning id
+        `),
     );
     if (claimed.length === 0) continue;
 
@@ -162,10 +202,10 @@ export async function reconcilePayments(
     const target =
       providerStatus === 'paid' ? 'paid' : providerStatus === 'failed' ? 'failed' : 'unknown';
 
-    await workerGlobalTransaction(db, async (tx) => {
+    await workerTenantTransaction(db, tenantId, 'maintenance:reconcile_payments', async (tx) => {
       const currentRows = await tx.execute<{ status: string; last_error: string | null }>(sql`
-        select status, last_error from payment_attempts where id=${attemptId}::uuid and tenant_id=${tenantId}::uuid for update
-      `);
+          select status, last_error from payment_attempts where id=${attemptId}::uuid and tenant_id=${tenantId}::uuid for update
+        `);
       const current = currentRows[0];
       if (!current) return;
       const cur = current.status;
@@ -176,9 +216,9 @@ export async function reconcilePayments(
         // audit value when the provider confirms the same terminal `failed`.
         if (target === 'failed') {
           await tx.execute(sql`
-            update payment_attempts set last_error=${previousError ?? 'reconciled:failed'}
-            where id=${attemptId}::uuid and tenant_id=${tenantId}::uuid
-          `);
+              update payment_attempts set last_error=${previousError ?? 'reconciled:failed'}
+              where id=${attemptId}::uuid and tenant_id=${tenantId}::uuid
+            `);
         }
         return;
       }
@@ -187,9 +227,9 @@ export async function reconcilePayments(
         // provider answer cannot be applied.
         if (previousError !== null) {
           await tx.execute(sql`
-            update payment_attempts set last_error=${previousError}
-            where id=${attemptId}::uuid and tenant_id=${tenantId}::uuid
-          `);
+              update payment_attempts set last_error=${previousError}
+              where id=${attemptId}::uuid and tenant_id=${tenantId}::uuid
+            `);
         }
         return;
       }
@@ -205,18 +245,18 @@ export async function reconcilePayments(
             : `reconciled:${providerStatus}`;
 
       await tx.execute(sql`
-        update payment_attempts
-        set status=${target}, provider_ref=coalesce(${resolvedRef}, provider_ref),
-            updated_at=now(), last_error=${newError}
-        where id=${attemptId}::uuid and tenant_id=${tenantId}::uuid
-      `);
+          update payment_attempts
+          set status=${target}, provider_ref=coalesce(${resolvedRef}, provider_ref),
+              updated_at=now(), last_error=${newError}
+          where id=${attemptId}::uuid and tenant_id=${tenantId}::uuid
+        `);
 
       if (target === 'paid') {
         // A compensating capture must also rescue an order already marked failed.
         await tx.execute(sql`
-          update orders set status='paid', updated_at=now()
-          where id=${orderId}::uuid and tenant_id=${tenantId}::uuid
-        `);
+            update orders set status='paid', updated_at=now()
+            where id=${orderId}::uuid and tenant_id=${tenantId}::uuid
+          `);
         await consumeOrderReservations(tx, { tenantId, orderId });
         await writeOutboxEvent(tx, {
           tenantId,
@@ -248,9 +288,9 @@ export async function reconcilePayments(
         if (compensating) metrics.recordAudit('payment.paid_after_failure');
       } else if (target === 'failed') {
         await tx.execute(sql`
-          update orders set status='failed', updated_at=now()
-          where id=${orderId}::uuid and tenant_id=${tenantId}::uuid and status='pending_payment'
-        `);
+            update orders set status='failed', updated_at=now()
+            where id=${orderId}::uuid and tenant_id=${tenantId}::uuid and status='pending_payment'
+          `);
         await writeOutboxEvent(tx, {
           tenantId,
           aggregateType: 'payment',
@@ -278,29 +318,74 @@ export async function reconcilePayments(
     else unknown++;
   }
 
-  await refreshPaymentMetrics(db);
-
-  return { reconciled: batch.length, paid, failed, unknown, durationMs: Date.now() - start };
+  return {
+    reconciled: batch.length,
+    paid,
+    failed,
+    unknown,
+    durationMs: Date.now() - start,
+    openPending,
+    openUnknown,
+  };
 }
 
-async function refreshPaymentMetrics(db: DatabaseHandle): Promise<void> {
-  try {
-    const counts = await workerGlobalTransaction(db, (tx) =>
-      tx.execute<{ status: string; count: string }>(sql`
-        select status, count(*) as count from payment_attempts where status in ('pending','unknown') group by status
-      `),
-    );
-    let pending = 0;
-    let unknown = 0;
-    for (const r of counts) {
-      if (r.status === 'pending') pending = Number(r.count);
-      if (r.status === 'unknown') unknown = Number(r.count);
-    }
-    metrics.recordPaymentPending(pending);
-    metrics.recordPaymentUnknown(unknown);
-  } catch {
-    // metrics are best effort
+/**
+ * Sweep payment reconciliation across tenants.
+ *
+ * A targeted call (`attemptId` + `tenantId`) reconciles just that tenant.
+ * Otherwise the SECURITY DEFINER helper lists the tenants with open attempts
+ * and each one is reconciled as `platform_app` inside a tenant transaction;
+ * `platform_worker` never reads `payment_attempts` itself (B-01).
+ */
+export async function reconcilePayments(
+  db: DatabaseHandle,
+  globalDb: DatabaseHandle,
+  provider: PaymentProvider,
+  options: ReconcileOptions = {},
+): Promise<ReconcileResult> {
+  const attemptId = options.attemptId;
+  if (attemptId) {
+    if (!options.tenantId) throw new Error('reconcile_tenant_required');
+    const result = await reconcileTenantPayments(db, options.tenantId, provider, options);
+    return {
+      reconciled: result.reconciled,
+      paid: result.paid,
+      failed: result.failed,
+      unknown: result.unknown,
+      durationMs: result.durationMs,
+    };
   }
+
+  const start = Date.now();
+  let reconciled = 0;
+  let paid = 0;
+  let failed = 0;
+  let unknown = 0;
+  let openPending = 0;
+  let openUnknown = 0;
+  let aborted = false;
+  for (const tenantId of await dueTenantIds(globalDb, 'reconcile_payments')) {
+    if (options.signal?.aborted) {
+      aborted = true;
+      break;
+    }
+    const result = await reconcileTenantPayments(db, tenantId, provider, options);
+    reconciled += result.reconciled;
+    paid += result.paid;
+    failed += result.failed;
+    unknown += result.unknown;
+    openPending += result.openPending;
+    openUnknown += result.openUnknown;
+  }
+
+  // Best effort like the previous global refresh; skip it when the sweep was
+  // cut short so a partial sum cannot overwrite the gauge with a lower value.
+  if (!aborted) {
+    metrics.recordPaymentPending(openPending);
+    metrics.recordPaymentUnknown(openUnknown);
+  }
+
+  return { reconciled, paid, failed, unknown, durationMs: Date.now() - start };
 }
 
 /**
@@ -308,6 +393,7 @@ async function refreshPaymentMetrics(db: DatabaseHandle): Promise<void> {
  */
 export async function reconcileUntilEmpty(
   db: DatabaseHandle,
+  globalDb: DatabaseHandle,
   provider: PaymentProvider,
   options: { maxBatches?: number } = {},
 ): Promise<ReconcileResult> {
@@ -315,7 +401,7 @@ export async function reconcileUntilEmpty(
   const total = { reconciled: 0, paid: 0, failed: 0, unknown: 0, durationMs: 0 };
   const start = Date.now();
   for (let i = 0; i < max; i++) {
-    const r = await reconcilePayments(db, provider);
+    const r = await reconcilePayments(db, globalDb, provider);
     total.reconciled += r.reconciled;
     total.paid += r.paid;
     total.failed += r.failed;

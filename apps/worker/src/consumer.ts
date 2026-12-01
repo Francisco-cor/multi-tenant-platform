@@ -38,6 +38,7 @@ function payloadRecord(payload: JobPayload): Record<string, unknown> {
 
 /** Build the single entrypoint used by every BullMQ consumer. */
 async function processGlobalMaintenance(
+  db: DatabaseHandle,
   globalDb: DatabaseHandle,
   payload: JobPayload,
   paymentProvider: PaymentProvider | null,
@@ -45,15 +46,20 @@ async function processGlobalMaintenance(
 ): Promise<unknown> {
   switch (payload.eventType) {
     case 'maintenance.expire_reservations':
-      return expireReservations(globalDb);
+      // Tenant-table jobs list due tenants through the SECURITY DEFINER helper
+      // and run each tenant on the platform_app handle (B-01).
+      return expireReservations(db, globalDb);
     case 'maintenance.deliver_pending_webhooks':
+      // webhook_deliveries is a global dispatcher table with a platform_worker
+      // policy (0025); it stays a single cross-tenant pass.
       return deliverPendingWebhooks(globalDb, signal ? { signal } : {});
     case 'maintenance.reconcile_payments':
       if (!paymentProvider) throw new Error('payment_provider_not_configured');
-      return reconcilePayments(globalDb, paymentProvider, signal ? { signal } : {});
+      return reconcilePayments(db, globalDb, paymentProvider, signal ? { signal } : {});
     case 'maintenance.gc_files':
-      return gcFiles(globalDb, createWorkerObjectStore(), signal ? { signal } : {});
+      return gcFiles(db, globalDb, createWorkerObjectStore(), signal ? { signal } : {});
     case 'maintenance.redrive_dead_letter':
+      // outbox_events and dlq_jobs are global dispatcher tables too.
       return redriveDeadLetterEvents(globalDb, { limit: 100 });
     default:
       throw new Error(`maintenance_task_not_registered:${payload.eventType}`);
@@ -85,7 +91,7 @@ export function createWorkerProcessor(
       // Maintenance jobs do not go through `processJob`, so the deadline and its
       // abort signal must be applied here too (P1-5).
       const result = await runWithTimeout(
-        (signal) => processGlobalMaintenance(globalDb, payload, paymentProvider, signal),
+        (signal) => processGlobalMaintenance(db, globalDb, payload, paymentProvider, signal),
         queueConfig(queue).timeoutMs,
       );
       metrics.recordJobDuration(queue, Date.now() - start);
@@ -132,7 +138,7 @@ export function createWorkerProcessor(
           const attemptId =
             typeof inner.attemptId === 'string' ? inner.attemptId : jobPayload.aggregateId;
           if (!attemptId) throw new Error('payment_attempt_id_required');
-          const reconciled = await reconcilePayments(globalDb, paymentProvider, {
+          const reconciled = await reconcilePayments(db, globalDb, paymentProvider, {
             attemptId,
             tenantId: jobPayload.tenantId,
             staleMs: 0,

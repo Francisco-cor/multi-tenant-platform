@@ -16,14 +16,16 @@
 
 ## 2. Roles de base de datos
 
-| Rol                | Uso                                                   | Aislamiento                                                                                      |
-| ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `platform_app`     | Requests tenant-scoped y stores de negocio            | RLS `FORCE`; `app.tenant_id` + `app.user_id`; sesiones y `users` user-bound                      |
-| `platform_auth`    | Login, sesiones, usuarios, invitaciones, credenciales | Camino estrecho; no sirve negocio tenant; lee organizaciones por columnas para resolver el slug  |
-| `platform_worker`  | Relay global de outbox y jobs cross-tenant            | Sin `BYPASSRLS`: políticas globales explícitas, `NOINHERIT` y handlers tenant con `platform_app` |
-| `platform_auditor` | Lectura de auditoría cross-tenant                     | Solo `platform_audit_log`; no sirve requests                                                     |
+| Rol                | Uso                                                   | Aislamiento                                                                                                                                                              |
+| ------------------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `platform_app`     | Requests tenant-scoped y stores de negocio            | RLS `FORCE`; `app.tenant_id` + `app.user_id`; sesiones y `users` user-bound                                                                                              |
+| `platform_auth`    | Login, sesiones, usuarios, invitaciones, credenciales | Camino estrecho; no sirve negocio tenant; lee organizaciones por columnas para resolver el slug                                                                          |
+| `platform_worker`  | Relay global de outbox y jobs cross-tenant            | Sin `BYPASSRLS`: políticas globales explícitas para las tablas dispatcher, `NOINHERIT`; para tablas tenant solo descubre tenants y cada unidad corre como `platform_app` |
+| `platform_auditor` | Lectura de auditoría cross-tenant                     | Solo `platform_audit_log`; no sirve requests                                                                                                                             |
 
 `createDatabase` exige `role` salvo `allowUnscoped` explícito y verifica que el rol exista y no tenga `SUPERUSER`/`BYPASSRLS`. `withTenantTransaction` hace `SET LOCAL ROLE` y fija `app.tenant_id`/`app.user_id` dentro de la transacción, por lo que el contexto no queda pegado a una conexión del pool.
+
+Los jobs de mantenimiento que tocan tablas tenant (`expire_reservations`, `reconcile_payments`, `gc_files`) son barridos por tenant: `platform_due_tenants(p_task)` (migración `0035`, `SECURITY DEFINER` de solo lectura, `search_path` fijado, `EXECUTE` solo para `platform_worker`) devuelve los ids de tenants con trabajo, y cada tenant se procesa en `workerTenantTransaction` con `platform_app`. `deliver_pending_webhooks` y `redrive_dead_letter` siguen siendo globales porque `webhook_deliveries`, `outbox_events` y `dlq_jobs` tienen políticas explícitas para el rol worker.
 
 ## 3. Implementación PostgreSQL
 
@@ -43,6 +45,7 @@ Endurecimientos relevantes:
 - `0032_security_invariants.sql`: `NOINHERIT` del worker y limpieza de grants residuales.
 - `0033_users_rls_invoker_memberships.sql`: RLS `FORCE` en `users`, policy self/tenant, `platform_list_my_memberships()` como `SECURITY INVOKER` y resolución de organizaciones por `platform_auth`. Ver [ADR-012](../adr/ADR-012-users-rls-and-invoker-membership.md).
 - `0034_tenant_settings.sql`: `tenant_settings` con RLS `FORCE`, una fila por organización y `organization:read`/`organization:update` para leer/editar. Ver [ADR-013](../adr/ADR-013-tenant-settings.md).
+- `0035_worker_tenant_sweep.sql`: `platform_due_tenants(text)` para que el worker descubra tenants con trabajo sin grants sobre tablas tenant; el trabajo de filas corre como `platform_app`.
 
 ## 4. Prueba mínima de seguridad
 
@@ -56,6 +59,7 @@ Evidencia:
 - `apps/api/src/persistent-identity.integration.test.ts`: contexto tenant, miembros y login con PostgreSQL real y las policies nuevas.
 - `packages/db/src/isolation.concurrent.test.ts`: pool concurrente sin contexto pegado.
 - `packages/db/src/fase13.migration.test.ts`: migraciones idempotentes y RLS `FORCE`.
+- `apps/worker/src/maintenance.integration.test.ts`: los jobs de mantenimiento con los handles y roles reales (`platform_worker` para descubrir, `platform_app` para las filas).
 - `apps/api/src/fase13.isolation.test.ts`: aislamiento API A/B.
 - CI `integration` ejecuta DB, worker y API contra PostgreSQL/Redis/S3 reales.
 

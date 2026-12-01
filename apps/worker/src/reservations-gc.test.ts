@@ -13,12 +13,15 @@ const reservationId = '55555555-5555-5555-5555-555555555555';
 describe('reservation expiry (P1-8)', () => {
   it('never expires reservations of a paid order', async () => {
     const fake = createFakeDatabase(({ text }) => {
+      if (text.includes('platform_due_tenants')) return [{ tenant_id: tenantId }];
       if (text.includes('count(*)')) return [{ count: '1' }];
       if (text.includes('from inventory_reservations r')) return [];
       return [];
     });
 
-    const result = await expireReservations(fake.handle, { now: new Date('2026-01-01T00:00:00Z') });
+    const result = await expireReservations(fake.handle, fake.handle, {
+      now: new Date('2026-01-01T00:00:00Z'),
+    });
     expect(result.expiredCount).toBe(0);
     expect(result.skippedPaidCount).toBe(1);
     const select = fake.queries.find((q) => q.includes('from inventory_reservations r'));
@@ -28,6 +31,7 @@ describe('reservation expiry (P1-8)', () => {
 
   it('records at most one expiry movement per reservation', async () => {
     const fake = createFakeDatabase(({ text }) => {
+      if (text.includes('platform_due_tenants')) return [{ tenant_id: tenantId }];
       if (text.includes('from inventory_reservations r') && text.includes('select')) {
         return [
           {
@@ -42,7 +46,7 @@ describe('reservation expiry (P1-8)', () => {
       return [];
     });
 
-    const result = await expireReservations(fake.handle);
+    const result = await expireReservations(fake.handle, fake.handle);
     expect(result.expiredCount).toBe(1);
     const movement = fake.queries.find((q) => q.includes('insert into inventory_movements'));
     expect(movement).toContain('not exists');
@@ -98,6 +102,7 @@ describe('file GC (P2-9)', () => {
     workerMetrics.reset();
     let call = 0;
     const fake = createFakeDatabase(({ text }) => {
+      if (text.includes('platform_due_tenants')) return [{ tenant_id: tenantId }];
       if (text.includes('from files') && text.includes('select')) {
         return [
           { id: 'file-1', key: 'a.png', tenant_id: tenantId },
@@ -113,7 +118,7 @@ describe('file GC (P2-9)', () => {
       },
     };
 
-    const result = await gcFiles(fake.handle, s3);
+    const result = await gcFiles(fake.handle, fake.handle, s3);
     expect(result.failedCount).toBe(1);
     expect(result.deletedCount).toBe(1);
     expect(workerMetrics.getCounter('gc_delete_failures_total')).toBe(1);

@@ -40,6 +40,7 @@ class StrictProvider implements PaymentProvider {
 function reconcileDatabase(attempt: Record<string, unknown>) {
   let selected = false;
   return createFakeDatabase(({ text }) => {
+    if (text.includes('platform_due_tenants')) return [{ tenant_id: tenantId }];
     if (text.includes('from payment_attempts') && text.includes('select')) {
       if (text.includes('count(*)')) return [];
       if (!selected) {
@@ -93,7 +94,7 @@ describe('targeted reconciliation (reconciliation_required)', () => {
       return [];
     });
 
-    const result = await reconcilePayments(fake.handle, provider, {
+    const result = await reconcilePayments(fake.handle, fake.handle, provider, {
       attemptId,
       tenantId,
       staleMs: 0,
@@ -125,7 +126,7 @@ describe('payment unknown recovery (P1-4)', () => {
       last_error: null,
     });
 
-    const result = await reconcilePayments(fake.handle, provider);
+    const result = await reconcilePayments(fake.handle, fake.handle, provider);
 
     expect(result.paid).toBe(1);
     expect(provider.findCalls).toBe(1);
@@ -149,7 +150,7 @@ describe('payment unknown recovery (P1-4)', () => {
       last_error: null,
     });
 
-    const result = await reconcilePayments(fake.handle, provider);
+    const result = await reconcilePayments(fake.handle, fake.handle, provider);
     expect(result.paid).toBe(1);
     expect(provider.getStatusRefs).toEqual(['pi_existing']);
     expect(provider.findCalls).toBe(0);
@@ -175,7 +176,7 @@ describe('payment unknown recovery (P1-4)', () => {
       last_error: 'reconciled:unknown',
     });
 
-    await reconcilePayments(fake.handle, provider);
+    await reconcilePayments(fake.handle, fake.handle, provider);
     expect(fake.queries.some((q) => q.includes('insert into outbox_events'))).toBe(false);
   });
 

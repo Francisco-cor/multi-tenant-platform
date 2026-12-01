@@ -48,3 +48,24 @@ export function workerGlobalTransaction<T>(
     return callback(tx);
   });
 }
+
+/** Maintenance tasks whose row work is tenant-scoped. */
+export type TenantSweepTask = 'expire_reservations' | 'reconcile_payments' | 'gc_files';
+
+/**
+ * Tenants with work for a tenant-scoped maintenance task.
+ *
+ * The listing runs on the global worker handle: `platform_worker` has no
+ * SELECT on the tenant tables (0025), so it goes through the read-only
+ * SECURITY DEFINER helper `platform_due_tenants` (0035) and learns tenant ids
+ * only. Each tenant's row work must then run as `platform_app` inside
+ * `workerTenantTransaction`, so RLS and `app.tenant_id` apply normally.
+ */
+export async function dueTenantIds(db: DatabaseHandle, task: TenantSweepTask): Promise<string[]> {
+  const rows = await workerGlobalTransaction(db, (tx) =>
+    tx.execute<{ tenant_id: string }>(
+      sql`select t as tenant_id from public.platform_due_tenants(${task}) t`,
+    ),
+  );
+  return rows.map((row) => row.tenant_id);
+}

@@ -1,6 +1,6 @@
 import { sql } from '@platform/db';
 import type { DatabaseHandle } from '@platform/db';
-import { workerGlobalTransaction } from '../tenant-db.js';
+import { dueTenantIds, workerTenantTransaction } from '../tenant-db.js';
 import { workerMetrics } from '../worker-metrics.js';
 
 export interface GcFilesResult {
@@ -10,27 +10,40 @@ export interface GcFilesResult {
   durationMs: number;
 }
 
+interface GcFilesOptions {
+  batchSize?: number;
+  now?: Date;
+  signal?: AbortSignal;
+}
+
 /**
- * GC for orphan / expired file uploads.
+ * GC one tenant's orphan / expired file uploads.
  *
  * The object is deleted **before** the row is marked `expired`: a failed S3
  * delete leaves the row `pending`, so the next tick retries it instead of
  * leaking the object forever (P2-9). Failures are counted and returned.
+ *
+ * Both statements run as `platform_app` inside a tenant transaction; the row
+ * selection and the final update are separate transactions because the S3
+ * calls must not hold a row lock.
  */
-export async function gcFiles(
+async function gcTenantFiles(
   db: DatabaseHandle,
+  tenantId: string,
   s3: { deleteObject(key: string): Promise<void> },
-  options: { batchSize?: number; now?: Date; signal?: AbortSignal } = {},
+  options: GcFilesOptions,
 ): Promise<GcFilesResult> {
   const batchSize = options.batchSize ?? 100;
   const now = options.now ?? new Date();
   const start = Date.now();
 
-  const expired = await workerGlobalTransaction(db, (tx) =>
+  const expired = await workerTenantTransaction(db, tenantId, 'maintenance:gc_files', (tx) =>
     tx.execute<{ id: string; key: string; tenant_id: string }>(sql`
       select id, key, tenant_id
       from files
-      where status = 'pending' and expires_at <= ${now.toISOString()}::timestamptz
+      where tenant_id = ${tenantId}::uuid
+        and status = 'pending'
+        and expires_at <= ${now.toISOString()}::timestamptz
       order by expires_at
       limit ${batchSize}
       for update skip locked
@@ -57,11 +70,17 @@ export async function gcFiles(
 
   const expiredCount = deletedIds.length;
   if (deletedIds.length > 0) {
-    await workerGlobalTransaction(db, (tx) =>
+    // Bind an IN list: a JS array interpolation becomes a row tuple, so
+    // `= any(${ids}::uuid[])` always raises 42846.
+    const idList = sql.join(
+      deletedIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    );
+    await workerTenantTransaction(db, tenantId, 'maintenance:gc_files', (tx) =>
       tx.execute(sql`
         update files
         set status = 'expired', updated_at = now()
-        where id = any(${deletedIds}::uuid[]) and status = 'pending'
+        where tenant_id = ${tenantId}::uuid and id in (${idList}) and status = 'pending'
       `),
     );
   }
@@ -74,8 +93,44 @@ export async function gcFiles(
   };
 }
 
+/**
+ * Sweep every tenant with expired uploads.
+ *
+ * `platform_worker` has no rights on `files` (0025), so the tenant list comes
+ * from the SECURITY DEFINER helper and each tenant's unit runs as
+ * `platform_app` inside a tenant transaction. Counters are summed.
+ */
+export async function gcFiles(
+  db: DatabaseHandle,
+  globalDb: DatabaseHandle,
+  s3: { deleteObject(key: string): Promise<void> },
+  options: GcFilesOptions = {},
+): Promise<GcFilesResult> {
+  const start = Date.now();
+  const now = options.now ?? new Date();
+  const tenantOptions: GcFilesOptions = {
+    ...(options.batchSize === undefined ? {} : { batchSize: options.batchSize }),
+    now,
+    ...(options.signal ? { signal: options.signal } : {}),
+  };
+
+  let expiredCount = 0;
+  let deletedCount = 0;
+  let failedCount = 0;
+  for (const tenantId of await dueTenantIds(globalDb, 'gc_files')) {
+    if (options.signal?.aborted) break;
+    const result = await gcTenantFiles(db, tenantId, s3, tenantOptions);
+    expiredCount += result.expiredCount;
+    deletedCount += result.deletedCount;
+    failedCount += result.failedCount;
+  }
+
+  return { expiredCount, deletedCount, failedCount, durationMs: Date.now() - start };
+}
+
 export async function gcFilesUntilEmpty(
   db: DatabaseHandle,
+  globalDb: DatabaseHandle,
   s3: { deleteObject(key: string): Promise<void> },
   options: { batchSize?: number; maxBatches?: number } = {},
 ): Promise<GcFilesResult> {
@@ -87,6 +142,7 @@ export async function gcFilesUntilEmpty(
   for (let i = 0; i < maxBatches; i++) {
     const r = await gcFiles(
       db,
+      globalDb,
       s3,
       options.batchSize !== undefined ? { batchSize: options.batchSize } : {},
     );

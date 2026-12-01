@@ -3,7 +3,7 @@
 - Estado: aceptado
 - Fecha: 2026-09-01
 - Relacionado: Fase 5, `packages/domain/src/index.ts`, `INVENTORY_RESERVATION_STATUSES`
-- Última verificación: 2026-11-13
+- Última verificación: 2026-12-01
 
 ## Contexto
 
@@ -28,7 +28,7 @@ Flujo:
    `UPDATE stock_per_branch SET available = available - $qty WHERE tenant_id=$tid AND branch_id=$bid AND product_id=$pid AND available >= $qty RETURNING available`
    Si 0 filas → `409 OUT_OF_STOCK`. Si 1 fila → `INSERT reservation (active, expires_at=now()+15m)` + `INSERT movement (delta=-qty, reason='reserve')` en la misma transacción. Todo es atómico y sin `FOR UPDATE` explícito; el `WHERE available >= qty` es el guard de concurrencia.
 2. Reserva expira:
-   - Job `expireReservations` cada minuto con `SELECT ... FOR UPDATE SKIP LOCKED WHERE status='active' AND expires_at <= now() LIMIT 100` → `UPDATE reservation SET status='expired'` + `UPDATE stock_per_branch SET available = available + qty` + `INSERT movement (delta=+qty, reason='expired')`. Idempotente.
+   - Job `expireReservations` cada minuto. El barrido descubre tenants con `platform_due_tenants('expire_reservations')` (migración `0035`, `SECURITY DEFINER` de solo lectura ejecutada por `platform_worker`) y procesa **cada tenant** dentro de `workerTenantTransaction` como `platform_app`, así que RLS y `app.tenant_id` aplican a las filas: `SELECT ... FOR UPDATE SKIP LOCKED WHERE tenant_id=$tid AND status='active' AND expires_at <= now() LIMIT 100` → `UPDATE reservation SET status='expired'` + `UPDATE stock_per_branch SET available = available + qty` + `INSERT movement (delta=+qty, reason='expired')`. Idempotente: el movimiento se keya por `expire:<reservation>`.
 3. Consumo en orden `paid`: `UPDATE reservation SET status='consumed' WHERE id=$rid AND status='active'` y **no** devuelve stock; si la orden cancela, `released` devuelve stock.
 4. `CHECK (available >=0)` en `stock_per_branch` es defensa adicional; la race no puede dejar negativo.
 
@@ -44,6 +44,7 @@ Deadlocks: solo una fila de `stock_per_branch` se toca por reserva, por lo que d
 
 - `k6/inventory-stock1.js` 50 VUs stock 1 → 1×201 + 49×409, `inventory.concurrent.test.ts` con `withTenantTransaction` + `UPDATE ... RETURNING`.
 - `docs/failure-scenarios/inventory-concurrency.md` con evidencia P95 y tasa de errores.
+- `apps/worker/src/maintenance.integration.test.ts` ejecuta el sweep con los roles reales (`platform_worker` descubre, `platform_app` expira) y verifica que el stock vuelve a `available`. Antes de la corrección B-01 el job fallaba con `42501` y la expiración no ocurría en la configuración desplegada.
 - Índices: `stock_per_branch(tenant_id, branch_id, product_id) UNIQUE`, `inventory_reservations(tenant_id, expires_at) WHERE status='active'`, `inventory_movements(tenant_id, product_id, created_at)` para auditoría.
 
 ## Referencias

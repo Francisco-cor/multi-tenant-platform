@@ -323,11 +323,17 @@ export async function redriveDeadLetterEvents(
     const jobIds = rows.map((row) =>
       deterministicJobId(row.tenant_id, row.aggregate_id, row.event_type, row.id),
     );
+    // Bind an IN list: a JS array interpolation is a row tuple, so
+    // `= any(${jobIds}::text[])` raises 42846 on every call.
+    const jobIdList = sql.join(
+      jobIds.map((jobId) => sql`${jobId}::text`),
+      sql`, `,
+    );
     await tx.execute(sql`
       update dlq_jobs
       set status = 'replayed', replay_count = replay_count + 1, last_replayed_at = now(),
           updated_at = now()
-      where job_id = any(${jobIds}::text[]) and status = 'pending'
+      where job_id in (${jobIdList}) and status = 'pending'
     `);
     workerMetrics.increment('outbox_redriven_total', rows.length);
     metrics.recordDlqReplay('outbox');

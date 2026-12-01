@@ -17,6 +17,7 @@ describe('file GC ordering and failure reporting (P2-9)', () => {
   it('deletes every object before the rows are marked expired', async () => {
     const events: string[] = [];
     const fake = createFakeDatabase(({ text }) => {
+      if (text.includes('platform_due_tenants')) return [{ tenant_id: tenantId }];
       if (text.includes('from files') && text.includes('select')) {
         return [file('file-1', 'a.png'), file('file-2', 'b.png')];
       }
@@ -24,7 +25,7 @@ describe('file GC ordering and failure reporting (P2-9)', () => {
       return [];
     });
 
-    const result = await gcFiles(fake.handle, {
+    const result = await gcFiles(fake.handle, fake.handle, {
       deleteObject: async (key) => {
         events.push(`delete:${key}`);
       },
@@ -38,17 +39,21 @@ describe('file GC ordering and failure reporting (P2-9)', () => {
     });
     expect(events).toEqual(['delete:a.png', 'delete:b.png', 'row-expired']);
     const update = fake.queries.find((sql) => sql.includes('update files'));
-    expect(update).toContain('any(');
+    // A JS array interpolation would compile to a row tuple (`any(($1,$2))`)
+    // and raise 42846, so the worker binds an IN list instead.
+    expect(update).toContain('in (');
+    expect(update).not.toContain('any(');
   });
 
   it('keeps failed rows pending and reports the failure count and metric', async () => {
-    const fake = createFakeDatabase(({ text }) =>
-      text.includes('from files') && text.includes('select')
+    const fake = createFakeDatabase(({ text }) => {
+      if (text.includes('platform_due_tenants')) return [{ tenant_id: tenantId }];
+      return text.includes('from files') && text.includes('select')
         ? [file('file-1', 'a.png'), file('file-2', 'b.png')]
-        : [],
-    );
+        : [];
+    });
 
-    const result = await gcFiles(fake.handle, {
+    const result = await gcFiles(fake.handle, fake.handle, {
       deleteObject: async (key) => {
         if (key === 'a.png') throw new Error('s3_500');
       },
@@ -63,13 +68,15 @@ describe('file GC ordering and failure reporting (P2-9)', () => {
   it('stops deleting when the caller signal is aborted and expires what it deleted', async () => {
     const controller = new AbortController();
     const deleted: string[] = [];
-    const fake = createFakeDatabase(({ text }) =>
-      text.includes('from files') && text.includes('select')
+    const fake = createFakeDatabase(({ text }) => {
+      if (text.includes('platform_due_tenants')) return [{ tenant_id: tenantId }];
+      return text.includes('from files') && text.includes('select')
         ? [file('file-1', 'a.png'), file('file-2', 'b.png')]
-        : [],
-    );
+        : [];
+    });
 
     const result = await gcFiles(
+      fake.handle,
       fake.handle,
       {
         deleteObject: async (key) => {
@@ -87,12 +94,14 @@ describe('file GC ordering and failure reporting (P2-9)', () => {
   it('aggregates failures across drain batches and never loops on failed rows', async () => {
     let batch = 0;
     const fake = createFakeDatabase(({ text }) => {
+      if (text.includes('platform_due_tenants')) return [{ tenant_id: tenantId }];
       if (!(text.includes('from files') && text.includes('select'))) return [];
       batch++;
       return batch === 1 ? [file('file-1', 'a.png'), file('file-2', 'b.png')] : [];
     });
 
     const result = await gcFilesUntilEmpty(
+      fake.handle,
       fake.handle,
       {
         deleteObject: async () => {
