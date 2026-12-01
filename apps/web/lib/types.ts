@@ -61,6 +61,11 @@ export interface Order {
   createdAt: number;
 }
 
+export interface OrderPage {
+  items: Order[];
+  nextCursor: string | null;
+}
+
 export interface InventoryItem {
   productId: string;
   sku: string;

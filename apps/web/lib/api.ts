@@ -9,6 +9,7 @@ import type {
   InventoryReservation,
   Member,
   Order,
+  OrderPage,
   PresignedUpload,
   TenantContext,
   TenantSettings,
@@ -141,9 +142,17 @@ export async function createBranch(
   return body.branch;
 }
 
-export async function listOrders(token: string, tenantHost: string): Promise<Order[]> {
-  const body = await apiRequest<{ data: Order[] }>('/v1/orders', { token, tenantHost });
-  return body.data;
+export async function listOrders(
+  token: string,
+  tenantHost: string,
+  options: { limit?: number; cursor?: string } = {},
+): Promise<OrderPage> {
+  const body = await apiRequest<{ data: Order[]; nextCursor?: string | null }>('/v1/orders', {
+    token,
+    tenantHost,
+    query: { limit: options.limit, cursor: options.cursor },
+  });
+  return { items: body.data, nextCursor: body.nextCursor ?? null };
 }
 
 export async function createOrder(

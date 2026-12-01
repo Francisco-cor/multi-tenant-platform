@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiTransport } from './api-transport';
-import { ApiError, apiRequest } from './api';
+import { ApiError, apiRequest, listOrders } from './api';
 
 vi.mock('./api-transport', () => ({ apiTransport: vi.fn() }));
 
@@ -51,6 +51,31 @@ describe('apiRequest timeouts', () => {
     const error = await apiRequest('/v1/context').catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 503, code: 'DEPENDENCY_UNAVAILABLE' });
+  });
+
+  it('forwards the orders page size and cursor and surfaces nextCursor', async () => {
+    transport.mockResolvedValue(
+      jsonResponse({ data: [{ id: 'order-1' }], nextCursor: 'cursor-2' }),
+    );
+
+    const page = await listOrders('session-token', 'acme.test', { limit: 25, cursor: 'cursor-1' });
+
+    expect(page.items).toHaveLength(1);
+    expect(page.nextCursor).toBe('cursor-2');
+    const url = transport.mock.calls[0]?.[0] as URL;
+    expect(url.searchParams.get('limit')).toBe('25');
+    expect(url.searchParams.get('cursor')).toBe('cursor-1');
+  });
+
+  it('models a last page as a null cursor', async () => {
+    transport.mockResolvedValue(jsonResponse({ data: [] }));
+
+    const page = await listOrders('session-token', 'acme.test', { limit: 25 });
+
+    expect(page).toEqual({ items: [], nextCursor: null });
+    const url = transport.mock.calls[0]?.[0] as URL;
+    expect(url.searchParams.get('limit')).toBe('25');
+    expect(url.searchParams.has('cursor')).toBe(false);
   });
 
   it('treats a caller-provided abort as a cancellation, not a timeout', async () => {

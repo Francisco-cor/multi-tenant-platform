@@ -8,6 +8,7 @@ import { formatDate, formatMoney, shortId } from '@/lib/format';
 import type { MessageKey } from '@/lib/i18n';
 import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
+import { DASHBOARD_ORDERS_LIMIT } from '@/lib/orders';
 import { loadPageData, PAGE_DATA_FORBIDDEN } from '@/lib/page-data';
 import { hasPermission } from '@/lib/permissions';
 
@@ -36,13 +37,14 @@ export default async function DashboardPage({
     canReadBranches
       ? loadPageData(listBranches(token, host))
       : Promise.resolve(PAGE_DATA_FORBIDDEN),
-    canReadOrders ? loadPageData(listOrders(token, host)) : Promise.resolve(PAGE_DATA_FORBIDDEN),
+    canReadOrders
+      ? loadPageData(listOrders(token, host, { limit: DASHBOARD_ORDERS_LIMIT }))
+      : Promise.resolve(PAGE_DATA_FORBIDDEN),
   ]);
   const hasBranchAccess = branchesLoad.status === 'ok';
   const hasOrderAccess = ordersLoad.status === 'ok';
   const branches = hasBranchAccess ? branchesLoad.data : [];
-  const orders = hasOrderAccess ? ordersLoad.data : [];
-  const recentOrders = orders.slice(0, 5);
+  const recentOrders = hasOrderAccess ? ordersLoad.data.items : [];
   const shownPermissions = context.permissions.slice(0, 12);
 
   return (
@@ -93,10 +95,15 @@ export default async function DashboardPage({
         </article>
         <article className="card">
           <p className="card-label">{t('dashboard.orders')}</p>
-          <p className="metric">{hasOrderAccess ? orders.length : '—'}</p>
+          <p className="metric">{hasOrderAccess ? recentOrders.length : '—'}</p>
           <p className="muted small">
             {hasOrderAccess ? (
-              <Link href="/orders">{t('dashboard.viewOrders')}</Link>
+              <>
+                <Link href="/orders">{t('dashboard.viewOrders')}</Link>
+                {recentOrders.length > 0
+                  ? ` · ${t('dashboard.latestShown', { count: recentOrders.length })}`
+                  : null}
+              </>
             ) : (
               t('dashboard.noOrderAccess')
             )}

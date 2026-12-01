@@ -10,6 +10,13 @@ import { resolveOrderNonce } from '@/lib/idempotency';
 import type { MessageKey } from '@/lib/i18n';
 import { getLocaleContext } from '@/lib/locale';
 import { firstParam, type SearchParams } from '@/lib/page-params';
+import {
+  nextOrdersHref,
+  normalizeOrderCursor,
+  ORDERS_PAGE_SIZE,
+  previousOrdersHref,
+  decodeOrderTrail,
+} from '@/lib/orders';
 import { loadPageData, PAGE_DATA_FORBIDDEN } from '@/lib/page-data';
 import { hasPermission } from '@/lib/permissions';
 import { createOrderAction } from '../actions';
@@ -37,13 +44,27 @@ export default async function OrdersPage({
   const canCreate = hasPermission(principal, 'orders:create');
   const canReadBranches = hasPermission(principal, 'branches:read');
 
-  const orders = canRead ? await loadPageData(listOrders(token, host)) : PAGE_DATA_FORBIDDEN;
-  const branches = canReadBranches
-    ? await loadPageData(listBranches(token, host))
-    : PAGE_DATA_FORBIDDEN;
-  const orderItems = orders.status === 'ok' ? orders.data : [];
-  const branchItems = branches.status === 'ok' ? branches.data : [];
-  const hasReadAccess = orders.status === 'ok';
+  const requestedCursor = normalizeOrderCursor(await firstParam(searchParams, 'cursor'));
+  const trail = decodeOrderTrail(await firstParam(searchParams, 'trail'));
+  const [ordersLoad, branchesLoad] = await Promise.all([
+    canRead
+      ? loadPageData(
+          listOrders(token, host, {
+            limit: ORDERS_PAGE_SIZE,
+            ...(requestedCursor ? { cursor: requestedCursor } : {}),
+          }),
+        )
+      : Promise.resolve(PAGE_DATA_FORBIDDEN),
+    canReadBranches
+      ? loadPageData(listBranches(token, host))
+      : Promise.resolve(PAGE_DATA_FORBIDDEN),
+  ]);
+  const orderPage = ordersLoad.status === 'ok' ? ordersLoad.data : null;
+  const orderItems = orderPage?.items ?? [];
+  const branchItems = branchesLoad.status === 'ok' ? branchesLoad.data : [];
+  const hasReadAccess = orderPage !== null;
+  const nextHref = nextOrdersHref(orderPage?.nextCursor ?? null, requestedCursor, trail);
+  const previousHref = previousOrdersHref(requestedCursor, trail);
   const error = await firstParam(searchParams, 'error');
   const errorKey = error ? ERROR_KEYS[error] : undefined;
   const ok = await firstParam(searchParams, 'ok');
@@ -57,7 +78,7 @@ export default async function OrdersPage({
           <h1>{t('orders.title')}</h1>
           <p className="lede">{t('orders.lede', { organization: context.organization.name })}</p>
         </div>
-        <span className="muted small">{t('orders.recent', { count: orderItems.length })}</span>
+        <span className="muted small">{t('orders.pageCount', { count: orderItems.length })}</span>
       </div>
 
       {ok === 'order_created' ? (
@@ -80,38 +101,54 @@ export default async function OrdersPage({
           {canCreate ? t('orders.emptyCreate') : t('orders.emptyNone')}
         </EmptyState>
       ) : (
-        <div className="table-wrap" role="region" aria-label={t('orders.tableAria')} tabIndex={0}>
-          <table>
-            <caption>{t('orders.caption')}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{t('orders.columnOrder')}</th>
-                <th scope="col">{t('orders.columnBranch')}</th>
-                <th scope="col">{t('orders.columnAmount')}</th>
-                <th scope="col">{t('orders.columnStatus')}</th>
-                <th scope="col">{t('orders.columnCreated')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {orderItems.map((order) => {
-                const branch = branchItems.find((candidate) => candidate.id === order.branchId);
-                return (
-                  <tr key={order.id}>
-                    <td className="mono" title={order.id}>
-                      {shortId(order.id)}
-                    </td>
-                    <td>{branch?.name ?? order.branchId}</td>
-                    <td>{formatMoney(order.amountCents, order.currency, locale)}</td>
-                    <td>
-                      <StatusBadge status={order.status} />
-                    </td>
-                    <td>{formatDate(order.createdAt, locale)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div className="table-wrap" role="region" aria-label={t('orders.tableAria')} tabIndex={0}>
+            <table>
+              <caption>{t('orders.caption')}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{t('orders.columnOrder')}</th>
+                  <th scope="col">{t('orders.columnBranch')}</th>
+                  <th scope="col">{t('orders.columnAmount')}</th>
+                  <th scope="col">{t('orders.columnStatus')}</th>
+                  <th scope="col">{t('orders.columnCreated')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {orderItems.map((order) => {
+                  const branch = branchItems.find((candidate) => candidate.id === order.branchId);
+                  return (
+                    <tr key={order.id}>
+                      <td className="mono" title={order.id}>
+                        {shortId(order.id)}
+                      </td>
+                      <td>{branch?.name ?? order.branchId}</td>
+                      <td>{formatMoney(order.amountCents, order.currency, locale)}</td>
+                      <td>
+                        <StatusBadge status={order.status} />
+                      </td>
+                      <td>{formatDate(order.createdAt, locale)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {previousHref || nextHref ? (
+            <nav className="row-actions" aria-label={t('orders.pagination')}>
+              {previousHref ? (
+                <Link className="button button-secondary" href={previousHref} rel="prev">
+                  {t('orders.previous')}
+                </Link>
+              ) : null}
+              {nextHref ? (
+                <Link className="button button-secondary" href={nextHref} rel="next">
+                  {t('orders.next')}
+                </Link>
+              ) : null}
+            </nav>
+          ) : null}
+        </>
       )}
 
       {canCreate ? (
