@@ -21,7 +21,7 @@
     "@platform/domain": "workspace:*",
     "@platform/observability": "workspace:*",
     "bullmq": "^5.58.0",
-    "ioredis": "^5.11.1"
+    "ioredis": "^6.1.1"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
