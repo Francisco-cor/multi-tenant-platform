@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
-    "@fastify/helmet": "^13.2.0",
+    "@fastify/helmet": "^13.2.1",
     "@platform/auth": "workspace:*",
     "@platform/config": "workspace:*",
     "@platform/contracts": "workspace:*",
