@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
-    "@fastify/helmet": "^13.2.0",
+    "@fastify/helmet": "^13.2.1",
     "@platform/auth": "workspace:*",
     "@platform/config": "workspace:*",
     "@platform/contracts": "workspace:*",
@@ -22,14 +22,14 @@
     "@platform/domain": "workspace:*",
     "@platform/notifications": "workspace:*",
     "@platform/observability": "workspace:*",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.9",
     "ioredis": "^5.11.1",
     "postgres": "^3.4.9",
     "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "vitest": "^3.2.4"
   }
 }
